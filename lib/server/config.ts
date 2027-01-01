@@ -16,7 +16,8 @@ import type { OrderAccess } from "@/lib/server/storefront";
 // database and the order sheet are configured; otherwise checkout stays closed
 // (it never falls back to test). It does not open anything to the public: that
 // also needs the storefront gate (lib/server/storefront.ts) to be open and no
-// launchBlockers left. "live" is about cash on delivery only: online payment is
+// launchBlockers left. OWNER_ORDERS=real separately authorizes a signed-in owner
+// to place real orders before then. "live" is about cash on delivery only: online payment is
 // switched off in code (ONLINE_PAYMENT_ENABLED) in every mode, PayMongo keys
 // must still be sk_test_ keys, and there is no fallback to any other key.
 
@@ -38,6 +39,8 @@ export type CheckoutConfig = {
   mode: "live" | "test" | "disabled";
   /** Always false today; no PayMongo session can be created while it is. */
   onlineEnabled: boolean;
+  /** Orders from a signed-in owner are real ones. While false, they are marked test orders. */
+  ownerOrders: boolean;
   /** Human-readable reasons checkout (or a payment method) is unavailable. */
   issues: string[];
   supabase: SupabaseConfig | null;
@@ -168,6 +171,7 @@ export function resolveCheckoutConfig(
   return {
     mode,
     onlineEnabled: ONLINE_PAYMENT_ENABLED,
+    ownerOrders: mode === "live" && env.OWNER_ORDERS?.trim().toLowerCase() === "real",
     issues,
     supabase,
     paymongo,
@@ -185,8 +189,10 @@ export type PublicCheckoutStatus = {
   channel: "live" | "test";
   /** Whether this visitor can place an order of this page's kind right now. */
   open: boolean;
-  /** Open only to this signed-in previewer, not to the public. */
+  /** Open only to this signed-in previewer, whose orders are test orders. */
   preview: boolean;
+  /** Open only to this signed-in owner, whose orders are real ones. */
+  owner: boolean;
   /** /checkout only: real ordering is closed but the test path is available. */
   testPathAvailable: boolean;
 };
@@ -203,6 +209,7 @@ export function publicCheckoutStatus(
     channel,
     open,
     preview: open && access === "preview",
+    owner: open && access === "owner",
     testPathAvailable: channel === "live" && config.mode === "test" && access !== "closed",
   };
 }

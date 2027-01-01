@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { AlertCircle, Banknote, ChevronDown, Eye, FlaskConical, Info, Loader2 } from "lucide-react";
+import { AlertCircle, Banknote, ChevronDown, Eye, FlaskConical, Info, Loader2, PackageCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -23,6 +23,7 @@ export type PublicCheckoutStatus = {
   channel: "live" | "test";
   open: boolean;
   preview: boolean;
+  owner: boolean;
   testPathAvailable: boolean;
 };
 
@@ -128,7 +129,7 @@ export function CheckoutForm({
   const enabled = status.open;
   const test = status.channel === "test";
   // What kind of order this page places; the server refuses any other.
-  const orderMode = !test && status.preview ? "preview" : status.channel;
+  const orderMode = test ? "test" : status.owner ? "owner" : status.preview ? "preview" : "live";
 
   const lines = useMemo(
     () => (buyNow ? [buyNow] : items.map((item) => ({ handle: item.handle, quantity: item.quantity }))),
@@ -328,7 +329,7 @@ export function CheckoutForm({
       : null;
   const actionLabel = test || status.preview ? "Place test COD order" : "Place COD order";
 
-  const banner = test || !enabled || status.preview;
+  const banner = test || !enabled || status.preview || status.owner;
 
   return (
     <div className="flex flex-col gap-6 lg:gap-8">
@@ -395,7 +396,9 @@ export function CheckoutForm({
                 <Banknote className="mt-0.5 size-5 shrink-0 text-(--co-focus)" aria-hidden="true" />
                 <div className="flex flex-col gap-1">
                   <p className="text-base font-medium text-(--co-ink)">Cash on delivery</p>
-                  <p className="text-base leading-relaxed text-(--co-ink-muted)">Pay when your order is delivered.</p>
+                  <p className="text-base leading-relaxed text-(--co-ink-muted)">
+                    Pay when your order is delivered. Delivery is included in the price.
+                  </p>
                 </div>
               </div>
 
@@ -533,7 +536,7 @@ export function CheckoutForm({
 // Shown on the test path, and on /checkout while the public cannot order.
 function StatusBanner({ status, buyNow }: { status: PublicCheckoutStatus; buyNow: { handle: string; quantity: number } | null }) {
   const test = status.channel === "test";
-  const Icon = test ? FlaskConical : status.preview ? Eye : Info;
+  const Icon = test ? FlaskConical : status.owner ? PackageCheck : status.preview ? Eye : Info;
   const testHref = `/checkout/test${buyNow ? `?${new URLSearchParams({ buy: buyNow.handle, qty: String(buyNow.quantity) })}` : ""}`;
   return (
     <section
@@ -546,14 +549,18 @@ function StatusBanner({ status, buyNow }: { status: PublicCheckoutStatus; buyNow
         <h2 id="checkout-status-heading" className="text-base font-medium text-cream">
           {test
             ? "Test checkout: not a real order"
-            : status.preview
+            : status.owner
+              ? "This form creates a real order"
+              : status.preview
               ? "Owner preview: closed to the public"
               : "Ordering is not open yet"}
         </h2>
         <p className="text-base leading-relaxed text-sage-muted">
           {test
             ? "For trying out the ordering process only. Nothing is delivered and nothing is charged. Test orders are saved and kept apart from real ones."
-            : status.preview
+            : status.owner
+              ? "Submitting it sends a cash on delivery order to the store for processing and delivery. Use the customer’s actual details. Only signed-in store staff can order here; the public store is still closed."
+              : status.preview
               ? "Orders placed here are test orders, not for delivery. Each is marked “TEST — DO NOT FULFILL” and kept apart from real orders. Use made-up details."
               : "You can review your items and the form, but nothing you enter is sent or saved."}
         </p>

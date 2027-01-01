@@ -10,11 +10,13 @@ const CLOSED: PublicCheckoutStatus = {
   channel: "live",
   open: false,
   preview: false,
+  owner: false,
   testPathAvailable: false,
 };
 const TEST: PublicCheckoutStatus = { ...CLOSED, channel: "test", open: true };
 const LIVE: PublicCheckoutStatus = { ...CLOSED, open: true };
 const PREVIEW: PublicCheckoutStatus = { ...LIVE, preview: true };
+const OWNER: PublicCheckoutStatus = { ...LIVE, owner: true };
 
 // Buy now renders the form on the server (the bag is not needed for it).
 const render = (status: PublicCheckoutStatus) =>
@@ -26,7 +28,7 @@ const render = (status: PublicCheckoutStatus) =>
 
 describe("CheckoutForm states", () => {
   it("every state offers cash on delivery only, with no method to choose", () => {
-    for (const status of [CLOSED, TEST, LIVE, PREVIEW]) {
+    for (const status of [CLOSED, TEST, LIVE, PREVIEW, OWNER]) {
       const html = render(status);
       expect(html).toContain("Cash on delivery");
       expect(html).toContain("Pay when your order is delivered.");
@@ -69,6 +71,18 @@ describe("CheckoutForm states", () => {
     expect(html).not.toMatch(/\btest\b|sample|preview|not open/i);
     expect(html).not.toContain('id="checkout-ack"');
     expect(html).not.toContain('id="checkout-status"');
+  });
+
+  it("owner orders: says the order is real, with no test wording or acknowledgement", () => {
+    const html = render(OWNER);
+    expect(html.indexOf("This form creates a real order")).toBeLessThan(html.indexOf("<form"));
+    expect(html).toContain("Place COD order");
+    expect(html).toContain("Delivery is included in the price.");
+    expect(html).not.toMatch(/\btest\b|DO NOT FULFILL|made-up|sample|preview/i);
+    expect(html).not.toContain('id="checkout-ack"');
+    for (const name of ["fullName", "phone", "email", "line1", "barangay", "city", "province", "postalCode", "notes"]) {
+      expect(html).toContain(`name="${name}"`);
+    }
   });
 
   it("owner preview: the real form, with a banner saying its orders are tests", () => {

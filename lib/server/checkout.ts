@@ -44,7 +44,7 @@ const IDEMPOTENCY_KEY = /^[A-Za-z0-9-]{16,64}$/;
 const REFERENCE = /^AD-[TL]-[A-Z0-9]{8}$/;
 const REFERENCE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
-/** Put in front of the name on every owner-preview order, whatever was typed. */
+/** Put in front of the name on every preview (test) order, whatever was typed. */
 export const PREVIEW_ORDER_MARK = "TEST — DO NOT FULFILL";
 const MAX_NAME_CHARS = 100; // the order sheet's limit
 
@@ -166,17 +166,19 @@ export async function createOrder(
   // The launch gate, checked here as well as in proxy.ts.
   if (context.access === "closed") return { status: 503, body: { ...STORE_CLOSED } };
   const mode = config.mode;
-  // While real ordering is closed to the public, only a signed-in previewer gets
-  // here. What they place is always recorded as a test order: AD-T- reference,
-  // "Test orders" tab, never counted as sold.
+  // While real ordering is closed to the public, only a signed-in owner gets
+  // here. With OWNER_ORDERS=real (access "owner") they place real orders, like
+  // the public would. Otherwise (access "preview") it is always a test order:
+  // AD-T- reference, "Test orders" tab, never counted as sold.
   const previewOrder = mode === "live" && context.access === "preview";
   const recordMode = previewOrder ? "test" : mode;
 
   const input = (typeof body === "object" && body !== null ? body : {}) as Record<string, unknown>;
   // The page says which kind of order it places, so a test page left open can
-  // never place a real order, or the other way round. An owner-preview page left
-  // open when the store launches is refused for the same reason.
-  if (input.mode !== (previewOrder ? "preview" : mode)) {
+  // never place a real order, or the other way round. This only ever refuses:
+  // what the order is was decided above, from the server's own settings.
+  const pageMode = mode === "live" && context.access !== "public" ? context.access : mode;
+  if (input.mode !== pageMode) {
     return fail(409, "checkout_mode_mismatch", "Checkout has changed since this page loaded. No order was placed; please reload the page.");
   }
   if (mode === "test" && input.acknowledgeTestMode !== true) {
@@ -290,7 +292,7 @@ export async function createOrder(
   }
 
   const order = created.order;
-  if (created.kind === "created") log?.(`checkout: recorded ${order.reference} (${paymentMethod}, ${previewOrder ? "owner preview, " : ""}${recordMode})`);
+  if (created.kind === "created") log?.(`checkout: recorded ${order.reference} (${paymentMethod}, ${context.access === "public" ? "" : `${context.access}, `}${recordMode})`);
 
   if (order.paymentMethod === "cod") {
     return {
