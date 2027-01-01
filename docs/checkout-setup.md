@@ -4,12 +4,13 @@ Checkout is **cash on delivery (COD) only**. The server prices each order,
 stores it in Supabase, and copies it to the owner's private Google Sheet
 through a signed Apps Script web app (see `docs/cod-apps-script.md`).
 
-Two separate settings control it. Changing one never does the other's job.
+Three separate settings control it. Changing one never does another's job.
 
 | Setting | Question it answers | Values |
 | --- | --- | --- |
 | `STOREFRONT` | Who may shop? | `open`: everyone. Anything else, or unset: **Coming Soon**. |
 | `CHECKOUT_MODE` | What orders does the backend take? | `live`: real COD orders. `test`: test orders. Otherwise: none. |
+| `OWNER_ORDERS` | Are a signed-in owner's orders real? | `real`: yes. Anything else, or unset: they are test orders. |
 
 ## The launch gate (`STOREFRONT`)
 
@@ -41,17 +42,27 @@ evicts an entry early, that browser is signed out; sign in again. After 10 wrong
 keys from one address in 15 minutes, sign-in is refused until the window ends.
 The form is accepted only from the site's own pages.
 
-With `CHECKOUT_MODE=live`, the preview shows the COD checkout and can place
-orders, but the server records every one as a **test order**: `AD-T-…`, tab
-"Test orders", never counted as sold. It puts `TEST — DO NOT FULFILL` in front of
-the name, whatever was typed. "COD Orders" receives nothing from the preview.
+### Owner orders (`OWNER_ORDERS`)
+
+Signing in only says who the visitor is. With `CHECKOUT_MODE=live`, this server
+setting decides what their orders are:
+
+- `real`: **real COD orders**, saved as typed: `AD-L-…`, tab "COD Orders", unpaid
+  and awaiting confirmation. The form says so above the fields. Never submit
+  made-up details: staff will process them.
+- Anything else, or unset: **test orders**: `AD-T-…`, tab "Test orders", never
+  counted as sold, with `TEST — DO NOT FULFILL` in front of the name.
+
+The page also sends which kind it shows, and the server refuses a mismatch; that
+value never decides anything. Changing the setting needs a redeploy and does not
+touch orders already saved. It opens nothing to the public.
 
 ## What `CHECKOUT_MODE` does
 
 | `CHECKOUT_MODE` | `/checkout` | `/checkout/test` |
 | --- | --- | --- |
 | `test` | Closed ("Ordering is not open yet"), links to the test path | Test orders, `AD-T-…`, sheet tab "Test orders" |
-| `live` | Real COD orders, `AD-L-…`, sheet tab "COD Orders". For the owner preview: test orders, `AD-T-…`, "Test orders" | Does not exist (404) |
+| `live` | Real COD orders, `AD-L-…`, sheet tab "COD Orders". For a signed-in owner while the store is closed, see `OWNER_ORDERS` | Does not exist (404) |
 | unset or other | Closed | Does not exist (404) |
 
 `live` needs a confirmed `priceMinor` for every product in `content/site.ts`, the
@@ -109,6 +120,7 @@ same names.
 | `STOREFRONT` | `open` opens the store to the public. Anything else shows products as Coming Soon. |
 | `STORE_PREVIEW_SECRET` | Owner preview key for `/preview`, at least 32 characters. Optional. |
 | `CHECKOUT_MODE` | `test` or `live`; see above. Anything else closes checkout. |
+| `OWNER_ORDERS` | `real` makes a signed-in owner's orders real. Needs `CHECKOUT_MODE=live`. |
 | `SITE_URL` | Public origin used for PayMongo success/cancel URLs, e.g. `https://<your-domain>`. Defaults to the request origin. |
 | `SUPABASE_URL` | Must be `https://brrydhnpwkfejehksdkn.supabase.co`. Any other project is refused. |
 | `SUPABASE_SERVICE_ROLE_KEY` | Service-role (or `sb_secret_…`) key. Server only. |
@@ -200,10 +212,10 @@ Test orders never count.
    applying once ordering opens), and prices of PHP 1,299 each, delivery included.
 3. In Vercel (Production), set `CHECKOUT_MODE=live` and `STORE_PREVIEW_SECRET`,
    then redeploy. The public still sees products as Coming Soon.
-4. Sign in at `/preview` and check that `/checkout` shows "Place test COD order"
-   with "Delivery: Included" and the right total. Place one order and check that
-   it arrives in "Test orders" once. The first public order is the first one in
-   "COD Orders", so watch that it arrives.
+4. Sign in at `/preview` and check that `/checkout` shows "Delivery: Included" and
+   the right total. Without `OWNER_ORDERS`, place one test order and check that it
+   arrives in "Test orders" once. With `OWNER_ORDERS=real`, submit genuine orders
+   only, and watch that the first arrives in "COD Orders".
 5. **Open the store:** set `STOREFRONT=open` in Vercel (Production) and redeploy.
 
 To stop taking orders but keep the shop visible, unset `CHECKOUT_MODE` and

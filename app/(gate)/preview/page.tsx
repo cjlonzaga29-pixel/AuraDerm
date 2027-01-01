@@ -4,7 +4,8 @@ import { SimpleFooter, SimpleHeader } from "@/components/site/SimpleFooter";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { previewConfigured } from "@/lib/server/storefront";
+import { resolveCheckoutConfig } from "@/lib/server/config";
+import { orderAccess, previewConfigured } from "@/lib/server/storefront";
 import { pageVisitor } from "@/lib/server/visitor";
 
 export const metadata: Metadata = {
@@ -22,7 +23,9 @@ const ERRORS: Record<string, string> = {
 export default async function PreviewPage(props: PageProps<"/preview">) {
   const { error: code } = await props.searchParams;
   const error = typeof code === "string" && Object.hasOwn(ERRORS, code) ? ERRORS[code] : null;
-  const { preview } = await pageVisitor();
+  const visitor = await pageVisitor();
+  const { preview } = visitor;
+  const realOrders = orderAccess(resolveCheckoutConfig(), visitor) === "owner";
   if (!previewConfigured()) redirect("/");
 
   return (
@@ -38,15 +41,18 @@ export default async function PreviewPage(props: PageProps<"/preview">) {
           {preview ? (
             <>
               <p className="text-base leading-relaxed text-sage-muted">
-                You are signed in. In this browser only, for up to 8 hours, products show without the Coming Soon treatment and checkout can be tried. Orders placed here are test orders, not for delivery.
+                You are signed in. In this browser only, for up to 8 hours, products show without the Coming Soon treatment and checkout is open.{" "}
+                {realOrders
+                  ? "Orders placed here are real cash on delivery orders, sent to the store for delivery. Sign out when you are done."
+                  : "Orders placed here are test orders, not for delivery."}
               </p>
               {error ? (
                 <p role="alert" className="text-base text-cream">
                   {error}
                 </p>
               ) : null}
-              <Button variant="primary" size="cta" href="/" className="justify-center">
-                Open the store
+              <Button variant="primary" size="cta" href="/shop" className="justify-center">
+                Choose products
               </Button>
               <Button type="submit" name="action" value="leave" variant="quiet" size="cta" className="justify-center">
                 Sign out

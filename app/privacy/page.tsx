@@ -18,6 +18,8 @@ export default function PrivacyPage() {
   const mode = publicCheckoutMode(config);
   const live = mode === "live";
   const checkoutOn = mode !== "disabled";
+  // Closed to visitors, but signed-in store staff can enter real orders.
+  const staffOrders = !checkoutOn && config.ownerOrders;
   const storeOpen = storefrontOpen();
   const { contact } = launchTerms;
 
@@ -28,9 +30,9 @@ export default function PrivacyPage() {
         live ? undefined : (
           <>
             <strong className="font-medium text-gold">Preview policy.</strong> The AuraDerm
-            Botanicals store is not taking orders yet. This policy describes how the site works today. It
+            Botanicals store is not open for public orders yet. This policy describes how the site works today. It
             will be completed with the business&rsquo;s registered details and a privacy contact, and
-            reviewed, before the store accepts real orders.
+            reviewed, before the store opens to the public.
           </>
         )
       }
@@ -57,8 +59,8 @@ export default function PrivacyPage() {
         ) : (
           <p>
             {storeOpen ? null : "The store is coming soon: you can browse its products, but they cannot be ordered yet. "}
-            <strong>Checkout is switched off on this website.</strong> No order, contact or delivery
-            details can be submitted, so none are collected. The sections below on the bag and
+            <strong>Checkout is switched off on this website{staffOrders ? " for visitors" : ""}.</strong> {staffOrders ? "Visitors cannot submit" : "No"} order, contact or delivery
+            details{staffOrders ? ". Store staff can enter a cash-on-delivery order for a customer, and its details are handled as described below. " : " can be submitted, so none are collected. "}The sections below on the bag and
             checkout describe how information is handled when they are used.
           </p>
         )}
@@ -134,7 +136,7 @@ export default function PrivacyPage() {
           <li>
             <strong>Supabase</strong> (order database) stores orders, including the details listed
             above.{" "}
-            {live ? "In use." : checkoutOn ? "In use for test orders." : "Not in use while checkout is switched off."}
+            {live ? "In use." : checkoutOn ? "In use for test orders." : staffOrders ? "In use for orders entered by store staff." : "Not in use while checkout is switched off."}
           </li>
           <li>
             <strong>PayMongo</strong> (online payments) is not in use: online payment is switched off and
@@ -149,7 +151,9 @@ export default function PrivacyPage() {
               ? live
                 ? "In use."
                 : "In use for test orders."
-              : "Not in use on this website at present; any cash-on-delivery order stays in the order database."}
+              : staffOrders
+                ? "In use for orders entered by store staff."
+                : "Not in use on this website at present; any cash-on-delivery order stays in the order database."}
           </li>
         </ul>
       </LegalSection>

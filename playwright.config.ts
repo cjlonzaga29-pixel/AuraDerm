@@ -39,6 +39,7 @@ export default defineConfig({
         STOREFRONT: "",
         STORE_PREVIEW_SECRET: PREVIEW_KEY,
         CHECKOUT_MODE: "live",
+        OWNER_ORDERS: "real",
         SUPABASE_URL: "https://brrydhnpwkfejehksdkn.supabase.co",
         SUPABASE_SERVICE_ROLE_KEY: "e2e-placeholder",
         COD_SHEET_APPS_SCRIPT_URL: "https://script.google.com/macros/s/e2e-placeholder-not-a-deployment/exec",

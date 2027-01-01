@@ -116,20 +116,28 @@ export function gateDecision(pathname: string, visitor: Visitor): GateDecision {
   return pathname === "/api" || pathname.startsWith("/api/") ? "api_closed" : "home";
 }
 
-/** Who may place an order right now: everyone, a previewer only, or nobody. */
-export type OrderAccess = "public" | "preview" | "closed";
+/**
+ * Who may place an order right now: everyone ("public"), only a signed-in owner
+ * placing real orders ("owner") or test orders ("preview"), or nobody. Signing
+ * in alone never makes orders real: OWNER_ORDERS on the server decides that.
+ */
+export type OrderAccess = "public" | "owner" | "preview" | "closed";
 
-export function orderAccess(config: Pick<CheckoutConfig, "mode" | "launchBlockers">, visitor: Visitor): OrderAccess {
+export function orderAccess(
+  config: Pick<CheckoutConfig, "mode" | "launchBlockers" | "ownerOrders">,
+  visitor: Visitor,
+): OrderAccess {
   if (config.mode === "disabled") return "closed";
   // Opening the store is not enough for real orders: every launch value must
   // be confirmed too. Test orders don't depend on them.
   if (visitor.open && (config.mode === "test" || config.launchBlockers.length === 0)) return "public";
-  return visitor.preview ? "preview" : "closed";
+  if (!visitor.preview) return "closed";
+  return config.mode === "live" && config.ownerOrders ? "owner" : "preview";
 }
 
 /** What public pages (footer, policies, questions) may say about ordering. */
 export function publicCheckoutMode(
-  config: Pick<CheckoutConfig, "mode" | "launchBlockers">,
+  config: Pick<CheckoutConfig, "mode" | "launchBlockers" | "ownerOrders">,
   open = storefrontOpen(),
 ): CheckoutConfig["mode"] {
   return orderAccess(config, { open, preview: false }) === "public" ? config.mode : "disabled";

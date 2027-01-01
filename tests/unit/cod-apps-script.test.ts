@@ -561,7 +561,7 @@ describe("configuration", () => {
       "public",
     );
     expect(status).toEqual({
-      channel: "live", open: false, preview: false, testPathAvailable: true,
+      channel: "live", open: false, preview: false, owner: false, testPathAvailable: true,
     });
     expect(JSON.stringify(status)).not.toMatch(/script\.google|AKfyc|signing-secret|COD_SHEET/);
   });

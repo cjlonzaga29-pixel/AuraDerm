@@ -177,8 +177,8 @@ test.describe("public visitors", () => {
   });
 
   test("the store API refuses, and nothing is ordered", async ({ request }) => {
-    for (const fullName of ["Maria Santos", "TEST — DO NOT FULFILL"]) {
-      const response = await request.post("/api/checkout/orders?preview=1", { data: order(fullName) });
+    for (const mode of ["live", "owner", "preview"]) {
+      const response = await request.post("/api/checkout/orders?preview=1", { data: { ...order("Maria Santos"), mode, owner: true } });
       expect(response.status()).toBe(503);
       expect(await response.json()).toMatchObject({ ok: false, error: "store_not_open" });
     }
@@ -201,6 +201,8 @@ test.describe("public visitors", () => {
       await expect(page.locator('a[href^="/checkout"]')).toHaveCount(0);
     }
     await expect(page.locator("#packaging-and-prices")).toContainText("include delivery");
+    await page.goto("/privacy");
+    await expect(page.locator("#current-status")).toContainText("Visitors cannot submit order, contact or delivery details. Store staff can enter");
   });
 
   for (const width of WIDTHS) {
@@ -254,7 +256,7 @@ test.describe("owner preview", () => {
     expect(await (await request.get("/shop", { headers })).text()).toContain("coming-soon-label");
     expect((await request.get("/checkout", { headers, maxRedirects: 0 })).status()).toBe(307);
     for (const response of [
-      await request.post("/api/checkout/orders", { headers, data: { ...order("TEST"), mode: "preview" } }),
+      await request.post("/api/checkout/orders", { headers, data: { ...order("TEST"), mode: "owner" } }),
       await request.post("/api/checkout/quote", { headers, data: { lines: [{ handle: SHAMPOO, quantity: 1 }] } }),
     ]) {
       expect(response.status()).toBe(503);
@@ -290,22 +292,55 @@ test.describe("owner preview", () => {
       await noOverflow(page, `product at ${width}`);
 
       await page.goto(`/checkout?buy=${SHAMPOO}&qty=2`);
-      await expect(page.getByRole("heading", { name: "Owner preview: closed to the public" })).toBeVisible();
+      await expect(page.getByRole("heading", { name: "This form creates a real order" })).toBeVisible();
       await expect(page.getByTestId("checkout-total")).toHaveText("₱2,598.00");
       await expect(page.getByTestId("checkout-delivery")).toHaveText("Included");
-      await expect(page.getByTestId("place-order")).toHaveText("Place test COD order");
+      await expect(page.getByTestId("place-order")).toHaveText("Place COD order");
       await expect(page.getByTestId("place-order")).toBeEnabled();
       await expect(page.getByRole("checkbox")).toHaveCount(0);
-      await expect(page.locator("main")).not.toContainText(/sample|PayMongo|pay online/i);
+      await expect(page.locator("main")).not.toContainText(/sample|PayMongo|pay online|\btest\b|DO NOT FULFILL|made-up/i);
       await noOverflow(page, `checkout at ${width}`);
       await page.screenshot({ path: `test-results/preview-checkout-${width}.png`, fullPage: true });
     });
   }
 
-  test("refuses tampered preview orders and live ones at the API", async ({ page }) => {
+  test("sends the details as typed, once, as an owner order", async ({ page }) => {
     await signIn(page);
-    const tampered = { ...order("TEST — DO NOT FULFILL"), mode: "preview" };
-    for (const data of [{ ...tampered, expectedTotalMinor: 1 }, { ...tampered, paymentMethod: "online" }, { ...tampered, mode: "test" }, { ...tampered, mode: "live" }]) {
+    // Answered here, so nothing reaches the server.
+    const sent: Record<string, unknown>[] = [];
+    await page.route("**/api/checkout/orders", async (route) => {
+      sent.push(route.request().postDataJSON());
+      await route.fulfill({ status: 201, json: { ok: true, reference: "AD-L-ABCDEFGH", token: "x", paymentMethod: "cod", next: "status" } });
+    });
+    await page.route("**/api/checkout/status?*", (route) =>
+      route.fulfill({
+        json: {
+          ok: true, reference: "AD-L-ABCDEFGH", mode: "live", paymentMethod: "cod", paymentStatus: "cod_pending", fulfillmentStatus: "awaiting_confirmation",
+          items: [], subtotalMinor: 259800, shippingMinor: 0, totalMinor: 259800, storeNotified: true,
+        },
+      }),
+    );
+    await page.goto(`/checkout?buy=${SHAMPOO}&qty=2`);
+    const { customer } = order("Maria Santos");
+    const fields = { ...customer, ...customer.address, phone: "09171234567", notes: "Blue gate", postalCode: "1100" };
+    for (const name of ["fullName", "phone", "email", "line1", "barangay", "city", "province", "postalCode", "notes"] as const) {
+      await page.locator(`#checkout-${name}`).fill(fields[name]);
+    }
+    await page.getByTestId("place-order").dblclick();
+    await expect(page.getByTestId("order-result")).toContainText("AD-L-ABCDEFGH");
+    await expect(page.getByTestId("order-result")).toContainText("Unpaid: pay on delivery");
+    await expect(page.getByTestId("order-result")).not.toContainText(/test/i);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({
+      mode: "owner", paymentMethod: "cod", expectedTotalMinor: 259800,
+      customer: { fullName: "Maria Santos", phone: "09171234567", email: customer.email, address: { city: "Example", notes: "Blue gate" } },
+    });
+  });
+
+  test("refuses tampered owner orders and other kinds at the API", async ({ page }) => {
+    await signIn(page);
+    const tampered = { ...order("Maria Santos"), mode: "owner" };
+    for (const data of [{ ...tampered, expectedTotalMinor: 1 }, { ...tampered, paymentMethod: "online" }, { ...tampered, mode: "test" }, { ...tampered, mode: "live" }, { ...tampered, mode: "preview" }]) {
       const response = await page.request.post("/api/checkout/orders", { data });
       expect(response.ok()).toBe(false);
     }

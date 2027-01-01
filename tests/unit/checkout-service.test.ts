@@ -413,9 +413,10 @@ describe("live cash on delivery", () => {
   const LIVE_ENV = { ...ENV, CHECKOUT_MODE: "live" };
   const priced = getShopProducts();
   const sampled = toShopProduct({ ...site.products[0], priceMinor: null, samplePrice: { priceMinor: 129900, currency: "PHP" } });
-  const live = (terms = TERMS, products = priced): CheckoutDeps => ({
+  const OWNER_ENV = { ...LIVE_ENV, OWNER_ORDERS: "real" };
+  const live = (terms = TERMS, products = priced, env: Record<string, string> = LIVE_ENV): CheckoutDeps => ({
     ...deps,
-    config: resolveCheckoutConfig(LIVE_ENV, terms, products),
+    config: resolveCheckoutConfig(env, terms, products),
     products,
   });
   const liveOrder = (overrides: Record<string, unknown> = {}) => order({ mode: "live", acknowledgeTestMode: undefined, ...overrides });
@@ -484,6 +485,58 @@ describe("live cash on delivery", () => {
     expect((await createOrder(liveOrder(), { ...ctx, access: "preview" }, live())).body.error).toBe("checkout_mode_mismatch");
     expect((await createOrder(liveOrder({ mode: "preview", paymentMethod: "online" }), { ...ctx, access: "preview" }, live())).body.error).toBe("online_unavailable");
     expect(repo.orders).toHaveLength(0);
+  });
+
+  it("OWNER_ORDERS=real makes only a signed-in owner's orders real, and opens nothing to the public", () => {
+    // As committed: the public launch is still blocked by the missing contact.
+    const access = (env: Record<string, string>, visitor: typeof OPEN) => orderAccess(resolveCheckoutConfig(env), visitor);
+    expect(access(OWNER_ENV, PREVIEWER)).toBe("owner");
+    expect(access(OWNER_ENV, PUBLIC)).toBe("closed");
+    expect(access(OWNER_ENV, OPEN)).toBe("closed");
+    for (const value of ["", "true", "live", "1"]) expect(access({ ...LIVE_ENV, OWNER_ORDERS: value }, PREVIEWER), value).toBe("preview");
+    // The test backend never takes real orders.
+    expect(access({ ...OWNER_ENV, CHECKOUT_MODE: "test" }, PREVIEWER)).toBe("preview");
+  });
+
+  it("records an owner order as a real one with the name as typed, in the live tab only", async () => {
+    const owner = { ...ctx, access: "owner" as const };
+    const real = live(undefined, undefined, OWNER_ENV);
+    const body = liveOrder({ mode: "owner" });
+    const result = await createOrder(body, owner, real);
+    expect(result).toMatchObject({ status: 201, syncSheets: true });
+    expect(await createOrder(body, owner, real)).toMatchObject({ status: 200, body: { reference: result.body.reference } });
+    const stored = repo.byReference(String(result.body.reference))!;
+    expect(stored.reference).toMatch(/^AD-L-/);
+    expect(stored).toMatchObject({ mode: "live", paymentStatus: "cod_pending", fulfillmentStatus: "awaiting_confirmation", totalMinor: 259800, paidAt: null });
+    await processSheetOutbox(real);
+    await processSheetOutbox(real);
+    expect(repo.orders).toHaveLength(1);
+    expect(sheets.rows).toHaveLength(1);
+    expect(sheets.rows[0]).toMatchObject({
+      mode: "live", orderId: stored.reference, total: "2598.00", paymentStatus: "cod_pending",
+      customer: { name: "Maria Santos", mobile: "09171234567", email: "maria@example.com" },
+      address: { barangay: "San Isidro", city: "Quezon City", province: "Metro Manila", postalCode: "1100" },
+    });
+  });
+
+  it("a claimed mode never decides what an order is", async () => {
+    const real = live(undefined, undefined, OWNER_ENV);
+    const as = (access: "closed" | "public" | "preview" | "owner", mode: string) => createOrder(liveOrder({ mode }), { ...ctx, access }, real);
+    expect((await as("closed", "owner")).body.error).toBe("store_not_open");
+    for (const [access, mode] of [["public", "owner"], ["preview", "owner"], ["owner", "preview"], ["owner", "live"], ["owner", "test"]] as const) {
+      expect((await as(access, mode)).body.error, `${access} ${mode}`).toBe("checkout_mode_mismatch");
+    }
+    expect((await createOrder(liveOrder({ mode: "owner", paymentMethod: "online" }), { ...ctx, access: "owner" }, real)).body.error).toBe("online_unavailable");
+    expect((await createOrder(liveOrder({ mode: "owner", expectedTotalMinor: 1 }), { ...ctx, access: "owner" }, real)).body.error).toBe("price_changed");
+    expect(repo.orders).toHaveLength(0);
+  });
+
+  it("an existing test order stays a test order: its key cannot be reused for a real one", async () => {
+    const test = await createOrder(liveOrder({ mode: "preview" }), { ...ctx, access: "preview" }, live());
+    const real = await createOrder(liveOrder({ mode: "owner" }), { ...ctx, access: "owner" }, live(undefined, undefined, OWNER_ENV));
+    expect(real.body.error).toBe("idempotency_conflict");
+    expect(repo.orders).toHaveLength(1);
+    expect(repo.byReference(String(test.body.reference))).toMatchObject({ mode: "test" });
   });
 
   it("records an unpaid order awaiting confirmation whose total is the product prices", async () => {
