@@ -156,7 +156,7 @@ export function OrderResult({
       ) : null}
       <dl className="flex flex-col gap-2 border-t border-hairline pt-4">
         <Row label="Subtotal" value={formatMoney(status.subtotalMinor)} />
-        <Row label="Delivery" value={status.shippingMinor === null ? "Not confirmed yet" : formatMoney(status.shippingMinor)} />
+        <Row label="Delivery" value={status.shippingMinor === null ? "Not confirmed yet" : status.shippingMinor === 0 ? "Included" : formatMoney(status.shippingMinor)} />
         <Row
           label={status.shippingMinor === null ? "Total (before delivery)" : "Total"}
           value={formatMoney(status.totalMinor)}

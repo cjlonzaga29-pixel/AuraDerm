@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { AlertCircle, Banknote, ChevronDown, FlaskConical, Info, Loader2 } from "lucide-react";
+import { AlertCircle, Banknote, ChevronDown, Eye, FlaskConical, Info, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -22,16 +22,13 @@ import type { PricedLine } from "@/lib/checkout/pricing";
 export type PublicCheckoutStatus = {
   channel: "live" | "test";
   open: boolean;
+  preview: boolean;
   testPathAvailable: boolean;
-  deliveryConfigured: boolean;
-  deliveryByProvince: boolean;
 };
 
 type Quote = {
   lines: PricedLine[];
   subtotalMinor: number;
-  delivery: "unconfigured" | "needs_province" | "not_served" | "priced";
-  shippingMinor: number | null;
   totalMinor: number;
   usesSamplePrices: boolean;
 };
@@ -152,8 +149,6 @@ export function CheckoutForm({
     notes: "",
   });
   const [errors, setErrors] = useState<FieldErrors>({});
-  // Sent with the quote only when the delivery fee depends on it.
-  const [quoteProvince, setQuoteProvince] = useState("");
   const [acknowledged, setAcknowledged] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<SubmitError | null>(null);
@@ -176,7 +171,7 @@ export function CheckoutForm({
       const response = await fetch("/api/checkout/quote", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(quoteProvince ? { lines: parsed, province: quoteProvince } : { lines: parsed }),
+        body: JSON.stringify({ lines: parsed }),
       });
       const body = await response.json();
       if (!response.ok || !body.ok) {
@@ -187,7 +182,7 @@ export function CheckoutForm({
     } catch {
       setQuote({ kind: "error", message: "Your order summary could not be loaded. Check your connection and try again." });
     }
-  }, [linesKey, quoteProvince]);
+  }, [linesKey]);
 
   useEffect(() => {
     // Fetching the server quote is the external sync this effect exists for.
@@ -220,9 +215,7 @@ export function CheckoutForm({
     },
   });
 
-  // A real order needs its final amount, delivery included, before it is placed.
-  const amountKnown = quote.kind === "ready" && (test || quote.quote.delivery === "priced");
-  const canSubmit = enabled && amountKnown && (!test || acknowledged) && !submitting;
+  const canSubmit = enabled && quote.kind === "ready" && (!test || acknowledged) && !submitting;
 
   const focusFirstError = (fieldErrors: FieldErrors) => {
     const first = FIELD_ORDER.find((name) => fieldErrors[name]);
@@ -272,10 +265,7 @@ export function CheckoutForm({
       } else {
         pendingFocus.current = "checkout-error";
       }
-      if (body.error === "price_changed") {
-        if (status.deliveryByProvince && values.province !== quoteProvince) setQuoteProvince(values.province);
-        else void loadQuote();
-      }
+      if (body.error === "price_changed") void loadQuote();
       setSubmitError({
         message: !sent
           ? "We could not confirm whether your order was saved. Check your connection, then try again here: it will not create a second order."
@@ -333,21 +323,19 @@ export function CheckoutForm({
     ? "Orders can’t be submitted yet."
     : test && !acknowledged
       ? "Tick the test-order confirmation to continue."
-      : ready?.delivery === "needs_province"
-        ? "Enter your province to see the delivery fee and total."
-        : ready?.delivery === "not_served"
-          ? "We don’t deliver to this province yet."
-          : null;
+      : null;
   const actionLabel = test ? "Place test COD order" : "Place COD order";
+
+  const banner = test || !enabled || status.preview;
 
   return (
     <div className="flex flex-col gap-6 lg:gap-8">
-      {test || !enabled ? <StatusBanner status={status} buyNow={buyNow} /> : null}
+      {banner ? <StatusBanner status={status} buyNow={buyNow} /> : null}
 
       <form
         onSubmit={onSubmit}
         noValidate
-        aria-describedby={test || !enabled ? "checkout-status" : undefined}
+        aria-describedby={banner ? "checkout-status" : undefined}
         className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] lg:items-start lg:gap-10"
       >
         {/* One continuous ivory surface: groups are separated by space and
@@ -373,11 +361,6 @@ export function CheckoutForm({
                   value={values[field.name]}
                   error={errors[field.name]}
                   onChange={update}
-                  onBlur={
-                    field.name === "province" && status.deliveryByProvince
-                      ? () => setQuoteProvince(values.province.trim())
-                      : undefined
-                  }
                 />
               ))}
               <div className="flex flex-col gap-2 sm:col-span-2">
@@ -423,8 +406,7 @@ export function CheckoutForm({
                     className="mt-0.5 size-5 border-(--co-field-border) bg-(--co-field) transition-[background-color,border-color] duration-150 focus-visible:border-(--co-focus) focus-visible:ring-(--co-focus)/30 data-[state=checked]:border-(--co-focus) data-[state=checked]:bg-(--co-focus) data-[state=checked]:text-(--co-ivory) motion-reduce:transition-none"
                   />
                   <Label htmlFor="checkout-ack" className="block font-sans text-base leading-relaxed font-normal text-(--co-ink)">
-                    I understand this is a test order with sample prices: it will not be delivered and nothing
-                    is charged.
+                    I understand this is a test order: it will not be delivered and nothing is charged.
                   </Label>
                 </div>
               ) : null}
@@ -474,7 +456,7 @@ export function CheckoutForm({
           <div className="order-3 flex flex-col gap-4 max-lg:rounded-xl max-lg:border max-lg:border-hairline max-lg:bg-forest-panel max-lg:p-5 lg:order-none lg:border-t lg:border-hairline lg:pt-6">
             {ready ? (
               <p className="flex items-baseline justify-between gap-4 font-sans text-cream lg:hidden">
-                <span className="text-base">{totalLabel(ready)}</span>
+                <span className="text-base">Total</span>
                 <span className="text-xl font-medium tabular-nums">{formatMoney(ready.totalMinor)}</span>
               </p>
             ) : null}
@@ -546,12 +528,10 @@ export function CheckoutForm({
   );
 }
 
-const totalLabel = (quote: Quote) => (quote.shippingMinor === null ? "Total (before delivery)" : "Total");
-
-// Shown on the test path, and on /checkout while real ordering is closed.
+// Shown on the test path, and on /checkout while the public cannot order.
 function StatusBanner({ status, buyNow }: { status: PublicCheckoutStatus; buyNow: { handle: string; quantity: number } | null }) {
   const test = status.channel === "test";
-  const Icon = test ? FlaskConical : Info;
+  const Icon = test ? FlaskConical : status.preview ? Eye : Info;
   const testHref = `/checkout/test${buyNow ? `?${new URLSearchParams({ buy: buyNow.handle, qty: String(buyNow.quantity) })}` : ""}`;
   return (
     <section
@@ -562,18 +542,19 @@ function StatusBanner({ status, buyNow }: { status: PublicCheckoutStatus; buyNow
       <Icon className="mt-0.5 size-5 shrink-0 text-gold" aria-hidden="true" />
       <div className="flex flex-col gap-1.5">
         <h2 id="checkout-status-heading" className="text-base font-medium text-cream">
-          {test ? "Test checkout: not a real order" : "Ordering is not open yet"}
+          {test
+            ? "Test checkout: not a real order"
+            : status.preview
+              ? "Owner preview: closed to the public"
+              : "Ordering is not open yet"}
         </h2>
         <p className="text-base leading-relaxed text-sage-muted">
           {test
-            ? "For trying out the ordering process only. Prices are samples, nothing is delivered and nothing is charged. Test orders are saved and kept apart from real ones."
-            : "You can review your items and the form, but nothing you enter is sent or saved."}
+            ? "For trying out the ordering process only. Nothing is delivered and nothing is charged. Test orders are saved and kept apart from real ones."
+            : status.preview
+              ? "An order placed here is saved to the store’s real order list. Start the full name with TEST so nobody delivers it."
+              : "You can review your items and the form, but nothing you enter is sent or saved."}
         </p>
-        {!status.deliveryConfigured ? (
-          <p className="text-base leading-relaxed text-sage-muted">
-            The delivery fee is not confirmed yet, so totals are shown before delivery.
-          </p>
-        ) : null}
         {status.testPathAvailable ? (
           <p>
             <Link
@@ -605,13 +586,11 @@ function TextField({
   value,
   error,
   onChange,
-  onBlur,
 }: {
   field: FieldConfig;
   value: string;
   error?: string;
   onChange: (field: CustomerField, value: string) => void;
-  onBlur?: () => void;
 }) {
   const id = fieldId(field.name);
   const describedBy = [field.hint ? `${id}-hint` : null, error ? `${id}-error` : null].filter(Boolean).join(" ");
@@ -629,7 +608,6 @@ function TextField({
         autoComplete={field.autoComplete}
         value={value}
         onChange={(e) => onChange(field.name, e.target.value)}
-        onBlur={onBlur}
         aria-invalid={error ? true : undefined}
         aria-describedby={describedBy || undefined}
         required={!field.optional}
@@ -654,13 +632,6 @@ function FieldError({ id, message }: { id: string; message?: string }) {
     </p>
   );
 }
-
-const DELIVERY_LABEL: Record<Quote["delivery"], string> = {
-  unconfigured: "Not confirmed yet",
-  needs_province: "Enter your province",
-  not_served: "Not available",
-  priced: "",
-};
 
 function OrderSummary({ state, onRetry }: { state: QuoteState; onRetry: () => void }) {
   if (state.kind === "loading" || state.kind === "idle") {
@@ -713,11 +684,11 @@ function OrderSummary({ state, onRetry }: { state: QuoteState; onRetry: () => vo
         <div className="flex justify-between gap-4">
           <dt className="text-sage-muted">Delivery</dt>
           <dd className="text-right text-sage-muted" data-testid="checkout-delivery">
-            {quote.shippingMinor === null ? DELIVERY_LABEL[quote.delivery] : formatMoney(quote.shippingMinor)}
+            Included
           </dd>
         </div>
         <div className="mt-1 flex items-baseline justify-between gap-4 border-t border-hairline pt-3">
-          <dt className="text-cream">{totalLabel(quote)}</dt>
+          <dt className="text-cream">Total</dt>
           <dd className="text-xl font-medium text-cream tabular-nums" data-testid="checkout-total">
             {formatMoney(quote.totalMinor)}
           </dd>

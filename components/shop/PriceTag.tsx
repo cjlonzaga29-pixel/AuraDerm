@@ -1,8 +1,7 @@
 import { formatMoney } from "@/lib/money";
 import type { PriceState } from "@/lib/catalog";
 
-// Sample and retail prices render alike; the checkout status states that
-// prices are for testing.
+// The price is what the customer pays: delivery is included in it.
 export function PriceTag({ price, size = "sm" }: { price: PriceState; size?: "sm" | "lg" }) {
   if (price.kind === "unavailable") {
     const unavailableClass = size === "lg" ? "text-xl text-cream" : "text-sm text-sage-muted";
@@ -10,11 +9,14 @@ export function PriceTag({ price, size = "sm" }: { price: PriceState; size?: "sm
   }
 
   return (
-    <p
-      className={`font-sans text-cream ${size === "lg" ? "text-3xl font-medium tracking-tight" : "text-base"}`}
-      data-testid="price"
-    >
-      {formatMoney(price.priceMinor)}
-    </p>
+    <div className="flex flex-col gap-1 font-sans">
+      <p
+        className={`text-cream ${size === "lg" ? "text-3xl font-medium tracking-tight" : "text-base"}`}
+        data-testid="price"
+      >
+        {formatMoney(price.priceMinor)}
+      </p>
+      <p className="text-sm text-sage-muted">Delivery included</p>
+    </div>
   );
 }

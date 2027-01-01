@@ -175,7 +175,7 @@ test.describe("buy now", () => {
 });
 
 test.describe("checkout without configuration", () => {
-  test("bag checkout shows server totals, delivery not configured, and cannot submit", async ({ page }, testInfo) => {
+  test("bag checkout shows server totals, delivery included, and cannot submit", async ({ page }, testInfo) => {
     await page.goto(`/shop/${SHAMPOO}`);
     await page.getByRole("button", { name: /Increase quantity of/ }).click();
     await page.getByRole("button", { name: "Add to bag" }).click();
@@ -189,10 +189,9 @@ test.describe("checkout without configuration", () => {
     const banner = page.locator("#checkout-status");
     await expect(banner.getByRole("heading", { name: "Ordering is not open yet" })).toBeVisible();
     await expect(banner).toContainText("nothing you enter is sent or saved");
-    await expect(banner).toContainText("The delivery fee is not confirmed yet");
     await expect(page.getByTestId("checkout-subtotal")).toHaveText("₱3,897.00");
     await expect(page.getByTestId("checkout-total")).toHaveText("₱3,897.00");
-    await expect(page.getByTestId("checkout-delivery")).toHaveText("Not confirmed yet");
+    await expect(page.getByTestId("checkout-delivery")).toHaveText("Included");
     await expect(page.locator("main")).not.toContainText(/\bFree\b/);
 
     // Every order line shows its catalog image, loaded and contained.
@@ -217,7 +216,7 @@ test.describe("checkout without configuration", () => {
       await expect(page.getByRole("button", { name: /Order summary/ })).toBeHidden();
       await expect(page.getByTestId("order-summary")).toBeVisible();
     }
-    await expect(page.getByText("Total (before delivery)").first()).toBeVisible();
+    await expect(page.locator("main")).not.toContainText(/before delivery|sample/i);
 
     // The form stays available to preview; payment and submission do not.
     await expect(page.getByLabel("Full name")).toBeEnabled();
@@ -330,7 +329,7 @@ test.describe("checkout API guards", () => {
       data: { lines: [{ handle: SHAMPOO, quantity: 2 }, { handle: SERUM, quantity: 1 }] },
     });
     expect(ok.status()).toBe(200);
-    expect(await ok.json()).toMatchObject({ subtotalMinor: 389700, shippingMinor: null, totalMinor: 389700 });
+    expect(await ok.json()).toMatchObject({ subtotalMinor: 389700, shippingMinor: 0, totalMinor: 389700 });
 
     const tampered = await request.post("/api/checkout/quote", {
       data: { lines: [{ handle: SHAMPOO, quantity: 2, priceMinor: 1 }] },

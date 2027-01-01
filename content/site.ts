@@ -35,8 +35,8 @@ export type Product = {
   priceMinor: number | null;
   currency: "PHP" | "USD" | null;
   /**
-   * Cart-testing price, always labelled "Sample price". Used only while the
-   * retail price is null; checkout stays disabled either way.
+   * Cart-testing price, used only while the retail price is null. Real
+   * orders are refused for a product that has nothing else.
    */
   samplePrice: SamplePrice | null;
   shopifyHandle: string | null;
@@ -103,6 +103,8 @@ export type SocialLink = {
 };
 
 export type Site = {
+  /** The public page shown until the store opens (app/(gate)/coming-soon). */
+  comingSoon: { headline: string; accentWord: string; body: string };
   brand: string;
   commerce: boolean;
   hero: {
@@ -168,19 +170,24 @@ export type Site = {
 };
 
 const PREVIEW_NOTICE =
-  "Design preview: product images show illustrative packaging, and prices are samples for testing. Ordering is not open yet.";
-const PRICES_NOT_FINAL =
-  "Not yet. The prices shown are sample prices for testing the bag and checkout, not retail prices. Product images are illustrative packaging mockups, and sizes are not yet confirmed.";
+  "Product images show illustrative packaging. Prices include delivery. Ordering is not open yet.";
+const PRICES_AND_PACKAGING =
+  "The prices shown are the prices you pay, with delivery included. Product images are illustrative packaging mockups, so the packaging you receive may look different.";
 const ORDERS_NOT_OPEN =
-  "Not yet. Ordering will open, with cash on delivery, once retail prices, delivery pricing and store policies are confirmed.";
+  "Not yet. When ordering opens, payment will be cash on delivery, with delivery included in the price.";
 
-// Owner-authorized sample price (PHP 1,299) so the bag can be tested end to
-// end. Confirmed retail prices stay null; nothing here is a retail price.
-const SAMPLE_PRICE: SamplePrice = { priceMinor: 129900, currency: "PHP" };
+// Owner-confirmed cash-on-delivery price (P4-P38): PHP 1,299 each, delivery
+// included. No fee is ever added to it (content/launch.ts).
+const COD_PRICE_MINOR = 129900;
 
 export const site: Site = {
   brand: "AuraDerm Botanicals",
   commerce: false,
+  comingSoon: {
+    headline: "Coming soon",
+    accentWord: "soon",
+    body: "A botanical hair and scalp care collection is on its way: daily cleansing, conditioning and leave-on scalp care, from scalp to strand.",
+  },
   hero: {
     headline: "Rooted in nature. Made for your hair.",
     accentWord: "hair.",
@@ -252,18 +259,17 @@ export const site: Site = {
   },
   // Real Aura Derm hair-care range (label guide, COSMOS version). Images are
   // owner-supplied generated packaging mockups (illustrative only: their label
-  // text is not a source for names, ingredients or sizes). Prices and
-  // net content are unconfirmed — the guide says 300 mL / 60 mL while newer
-  // packaging references say 250 mL / 50 mL — so both stay null for now
-  // (each carries the labelled sample price above for cart testing).
+  // text is not a source for names, ingredients or sizes). Prices are confirmed;
+  // net content is not — the guide says 300 mL / 60 mL while newer
+  // packaging references say 250 mL / 50 mL — so it stays null for now.
   products: [
     {
       slug: "hair-fall-defense-shampoo",
       name: "Aura Derm Hair Fall Defense Shampoo",
       size: null,
-      priceMinor: null,
-      currency: null,
-      samplePrice: SAMPLE_PRICE,
+      priceMinor: COD_PRICE_MINOR,
+      currency: "PHP",
+      samplePrice: null,
       shopifyHandle: null,
       // Owner-numbered artwork, 1 (main image) to 8. Words set in the artwork
       // (headlines, the 250 mL label, benefit and free-from tags, the sale
@@ -341,9 +347,9 @@ export const site: Site = {
       slug: "hair-fall-defense-conditioner",
       name: "Aura Derm Hair Fall Defense Conditioner",
       size: null,
-      priceMinor: null,
-      currency: null,
-      samplePrice: SAMPLE_PRICE,
+      priceMinor: COD_PRICE_MINOR,
+      currency: "PHP",
+      samplePrice: null,
       shopifyHandle: null,
       // Owner-numbered artwork, 1 (main image) to 8. Words set in the artwork
       // (the "Nourish + Strength" label name, 250 mL, headlines, benefit and
@@ -421,9 +427,9 @@ export const site: Site = {
       slug: "hair-fall-defense-scalp-vitamin-serum",
       name: "Aura Derm Hair Fall Defense Scalp Vitamin Serum",
       size: null,
-      priceMinor: null,
-      currency: null,
-      samplePrice: SAMPLE_PRICE,
+      priceMinor: COD_PRICE_MINOR,
+      currency: "PHP",
+      samplePrice: null,
       shopifyHandle: null,
       // Owner-numbered Follivance artwork, 1 (main image) to 8. Words set in
       // the artwork (headlines, the 50 mL label, the sale banner) describe the
@@ -500,9 +506,9 @@ export const site: Site = {
       slug: "scalp-balance-daily-shampoo",
       name: "Aura Derm Scalp Balance Daily Shampoo",
       size: null,
-      priceMinor: null,
-      currency: null,
-      samplePrice: SAMPLE_PRICE,
+      priceMinor: COD_PRICE_MINOR,
+      currency: "PHP",
+      samplePrice: null,
       shopifyHandle: null,
       // Owner-numbered artwork, 1 (main image) to 8. Words set in the artwork
       // (headlines, the label's anti-dandruff line, Piroctone Olamine and
@@ -742,11 +748,7 @@ export const site: Site = {
       },
       {
         question: "Are these the final prices and packaging?",
-        answer: {
-          live: "The prices shown are the prices you pay, before delivery. Product images are illustrative packaging mockups, so the packaging you receive may look different.",
-          test: PRICES_NOT_FINAL,
-          disabled: PRICES_NOT_FINAL,
-        },
+        answer: PRICES_AND_PACKAGING,
       },
       {
         question: "Can I place an order?",
@@ -764,7 +766,7 @@ export const site: Site = {
     cta: { label: "Visit the shop", href: "/shop" },
   },
   previewNotice: {
-    live: "Product images show illustrative packaging. Payment is cash on delivery.",
+    live: "Product images show illustrative packaging. Payment is cash on delivery, with delivery included in the price.",
     test: PREVIEW_NOTICE,
     disabled: PREVIEW_NOTICE,
   },

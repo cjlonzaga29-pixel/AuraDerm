@@ -2,10 +2,11 @@ import "server-only";
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { getShopProducts, type ShopProduct } from "@/lib/catalog";
 import { describePricingError, priceLines } from "@/lib/checkout/pricing";
-import { quoteDelivery } from "@/lib/checkout/delivery";
+import { DELIVERY_FEE_MINOR, servesProvince } from "@/lib/checkout/delivery";
 import { isPaymentMethod, validateCustomer, type FieldErrors } from "@/lib/checkout/customer";
 import { ORDER_RATE_LIMIT, ORDER_RATE_WINDOW_SECONDS } from "@/lib/checkout/limits";
 import type { CheckoutConfig } from "@/lib/server/config";
+import { STORE_CLOSED, type OrderAccess } from "@/lib/server/storefront";
 import { RepositoryError, type NewOrder, type OrderRepository, type StoredOrder } from "@/lib/server/repository";
 import {
   PayMongoError,
@@ -61,16 +62,11 @@ function fingerprint(config: CheckoutConfig, clientIp: string | null): string | 
   return createHmac("sha256", config.supabase!.serviceRoleKey).update(`client:${clientIp}`).digest("hex");
 }
 
-export function quoteOrder(body: unknown, deps: Pick<CheckoutDeps, "config" | "products">): ApiResult {
+export function quoteOrder(body: unknown, deps: Pick<CheckoutDeps, "products"> = {}): ApiResult {
   const lines = typeof body === "object" && body !== null ? (body as Record<string, unknown>).lines : undefined;
   const priced = priceLines(lines, deps.products ?? getShopProducts());
   if (!priced.ok) return fail(400, priced.error.code, describePricingError(priced.error));
   const { order } = priced;
-  // Only the province matters to the fee; no other address detail is sent here.
-  const rawProvince = (body as Record<string, unknown>).province;
-  const province = typeof rawProvince === "string" ? rawProvince.slice(0, 100) : null;
-  const delivery = quoteDelivery(deps.config.delivery, province);
-  const shippingMinor = delivery.kind === "priced" ? delivery.feeMinor : null;
   return {
     status: 200,
     body: {
@@ -78,9 +74,9 @@ export function quoteOrder(body: unknown, deps: Pick<CheckoutDeps, "config" | "p
       lines: order.lines,
       currency: order.currency,
       subtotalMinor: order.subtotalMinor,
-      delivery: delivery.kind,
-      shippingMinor,
-      totalMinor: order.subtotalMinor + (shippingMinor ?? 0),
+      // Included in the product prices.
+      shippingMinor: DELIVERY_FEE_MINOR,
+      totalMinor: order.subtotalMinor + DELIVERY_FEE_MINOR,
       usesSamplePrices: order.usesSamplePrices,
     },
   };
@@ -152,13 +148,15 @@ async function startPayment(
 
 export async function createOrder(
   body: unknown,
-  context: { clientIp: string | null; origin: string },
+  context: { clientIp: string | null; origin: string; access: OrderAccess },
   deps: CheckoutDeps,
 ): Promise<ApiResult & { syncSheets?: boolean }> {
   const { config, repo, log } = deps;
   if (config.mode === "disabled" || !repo || !config.supabase) {
     return fail(503, "checkout_unavailable", "Checkout is not enabled on this site yet, so no order was placed.");
   }
+  // The launch gate, checked here as well as in proxy.ts.
+  if (context.access === "closed") return { status: 503, body: { ...STORE_CLOSED } };
   const mode = config.mode;
 
   const input = (typeof body === "object" && body !== null ? body : {}) as Record<string, unknown>;
@@ -200,22 +198,27 @@ export async function createOrder(
     return fail(400, "invalid_customer", "Please check the highlighted fields.", { fieldErrors: customer.errors satisfies FieldErrors });
   }
 
-  const delivery = quoteDelivery(config.delivery, customer.customer.address.province);
-  if (delivery.kind === "not_served") {
+  // Before launch only a previewer gets here. What they place is a real record
+  // in the real order list, so it must be unmistakably marked.
+  if (mode === "live" && context.access === "preview" && !/^TEST\b/.test(customer.customer.fullName)) {
+    const message = "Preview orders must be marked: start the full name with TEST.";
+    return fail(400, "invalid_customer", message, { fieldErrors: { fullName: message } satisfies FieldErrors });
+  }
+
+  if (!servesProvince(config.delivery, customer.customer.address.province)) {
     return fail(400, "invalid_customer", "We don’t deliver to this province yet.", {
       fieldErrors: { province: "We don’t deliver to this province yet." } satisfies FieldErrors,
     });
   }
-  // Test orders may be recorded without a delivery price; a real order needs
-  // confirmed prices and a known fee (the database enforces the same rule).
-  const shippingMinor = delivery.kind === "priced" ? delivery.feeMinor : null;
-  if (mode === "live" && (shippingMinor === null || pricedOrder.usesSamplePrices)) {
+  // A real order needs confirmed prices (the database enforces the same rule).
+  const shippingMinor = DELIVERY_FEE_MINOR;
+  if (mode === "live" && pricedOrder.usesSamplePrices) {
     return fail(503, "checkout_unavailable", "The final amount for this order is not available yet, so no order was placed.");
   }
-  const totalMinor = pricedOrder.subtotalMinor + (shippingMinor ?? 0);
+  const totalMinor = pricedOrder.subtotalMinor + shippingMinor;
   // What the customer agreed to pay on delivery must be the recorded total.
   if (input.expectedTotalMinor !== totalMinor) {
-    return fail(409, "price_changed", "The delivery fee or total has changed. Please review your order.", {
+    return fail(409, "price_changed", "The total has changed. Please review your order.", {
       subtotalMinor: pricedOrder.subtotalMinor,
       totalMinor,
     });

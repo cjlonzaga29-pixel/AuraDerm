@@ -104,12 +104,20 @@ describe("content model", () => {
     }
   });
 
-  it("commerce stays off while prices are samples", () => {
+  it("commerce (accounts, search) stays off", () => {
     expect(site.commerce).toBe(false);
   });
 
   it("product display order names every product exactly once", () => {
     expect(site.productOrder.slice().sort()).toEqual(site.products.map((p) => p.slug).sort());
+  });
+});
+
+describe("coming soon", () => {
+  it("promises no date, contact, sign-up or price", () => {
+    const text = Object.values(site.comingSoon).join(" ");
+    expect(text).toMatch(/hair and scalp care collection/);
+    expect(text).not.toMatch(/\d|₱|@|january|week|month|subscribe|newsletter|email|notify/i);
   });
 });
 
@@ -221,11 +229,11 @@ describe("homepage questions & answers", () => {
     expect(q.answer.disabled).toMatch(/^Not yet\./);
   });
 
-  it("states prices are samples and packaging illustrative; key ingredients are not a full list", () => {
-    const prices = byQuestion("Are these").answer as Record<"live" | "test" | "disabled", string>;
-    for (const mode of ["test", "disabled"] as const) expect(prices[mode]).toMatch(/sample prices/);
-    expect(prices.live).not.toMatch(/sample|testing/);
-    for (const mode of ["live", "test", "disabled"] as const) expect(prices[mode]).toMatch(/illustrative/);
+  it("states prices include delivery and packaging is illustrative; key ingredients are not a full list", () => {
+    const prices = byQuestion("Are these").answer;
+    expect(prices).toMatch(/delivery included/);
+    expect(prices).toMatch(/illustrative/);
+    expect(prices).not.toMatch(/sample|testing/);
     expect(byQuestion("Where can I find").answer).toMatch(/not a complete ingredient list/);
   });
 

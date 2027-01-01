@@ -3,6 +3,7 @@ import Link from "next/link";
 import { LegalPage, LegalSection } from "@/components/site/LegalPage";
 import { launchTerms } from "@/content/launch";
 import { resolveCheckoutConfig } from "@/lib/server/config";
+import { publicCheckoutMode, storefrontOpen } from "@/lib/server/storefront";
 
 export const metadata: Metadata = {
   title: "Privacy Policy · AuraDerm Botanicals",
@@ -14,8 +15,10 @@ export const metadata: Metadata = {
 // same configuration the checkout page uses, so it cannot drift from it.
 export default function PrivacyPage() {
   const config = resolveCheckoutConfig();
-  const live = config.mode === "live";
-  const checkoutOn = config.mode !== "disabled";
+  const mode = publicCheckoutMode(config);
+  const live = mode === "live";
+  const checkoutOn = mode !== "disabled";
+  const storeOpen = storefrontOpen();
   const { contact } = launchTerms;
 
   return (
@@ -24,8 +27,8 @@ export default function PrivacyPage() {
       draftNotice={
         live ? undefined : (
           <>
-            <strong className="font-medium text-gold">Preview policy.</strong> This website is a design
-            preview of the AuraDerm Botanicals store. This policy describes how the site works today. It
+            <strong className="font-medium text-gold">Preview policy.</strong> The AuraDerm
+            Botanicals store is not taking orders yet. This policy describes how the site works today. It
             will be completed with the business&rsquo;s registered details and a privacy contact, and
             reviewed, before the store accepts real orders.
           </>
@@ -47,15 +50,16 @@ export default function PrivacyPage() {
           </p>
         ) : checkoutOn ? (
           <p>
-            Real orders are not open yet. A separate <strong>test checkout</strong> is switched on. It records test orders only: prices are
-            sample prices, no payment is taken and test orders are not sales. Please do not
+            Real orders are not open yet. A separate <strong>test checkout</strong> is switched on. It records test orders only:
+            no payment is taken and test orders are not sales. Please do not
             enter details you do not want stored while the store is in testing.
           </p>
         ) : (
           <p>
+            {storeOpen ? null : "The store is coming soon: its shop, bag and checkout are not open to the public yet. "}
             <strong>Checkout is switched off on this website.</strong> No order, contact or delivery
-            details can be submitted, so none are collected. The sections below on checkout describe
-            how information would be handled once checkout is switched on.
+            details can be submitted, so none are collected. The sections below on the bag and
+            checkout describe how information will be handled once they open.
           </p>
         )}
       </LegalSection>
@@ -93,7 +97,8 @@ export default function PrivacyPage() {
 
       <LegalSection id="cookies-and-analytics" title="Cookies and analytics">
         <p>
-          This website does not set its own cookies and does not use analytics, advertising or
+          This website does not set cookies for visitors. Store staff who sign in to preview the store get
+          one cookie that keeps them signed in for up to 8 hours. The website does not use analytics, advertising or
           social-media tracking tools. Fonts are served from this website rather than loaded from a
           third party.
         </p>

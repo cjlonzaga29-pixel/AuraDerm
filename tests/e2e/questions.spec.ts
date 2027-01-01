@@ -60,7 +60,7 @@ test.describe("homepage questions & answers", () => {
     if (enabled) {
       await expect(answer).toContainText("Payment is cash on delivery");
     } else {
-      await expect(answer).toContainText("Not yet. Ordering will open, with cash on delivery");
+      await expect(answer).toContainText("Not yet. When ordering opens, payment will be cash on delivery");
     }
   });
 

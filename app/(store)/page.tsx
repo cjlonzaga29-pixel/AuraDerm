@@ -10,10 +10,11 @@ import { Routine } from "@/components/sections/Routine";
 import { Questions } from "@/components/sections/Questions";
 import { Closing } from "@/components/sections/Closing";
 import { resolveCheckoutConfig } from "@/lib/server/config";
+import { publicCheckoutMode } from "@/lib/server/storefront";
 
 export default function Home() {
   // Same availability check as /checkout, so the ordering answer matches it.
-  const checkoutMode = resolveCheckoutConfig().mode;
+  const checkoutMode = publicCheckoutMode(resolveCheckoutConfig());
 
   return (
     <>

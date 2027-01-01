@@ -26,14 +26,14 @@ describe("stored cart reconciliation", () => {
       productId: "prod_hair-fall-defense-shampoo",
       title: "Aura Derm Hair Fall Defense Shampoo",
       priceMinor: 129900,
-      priceKind: "sample",
+      priceKind: "confirmed",
       quantity: 2,
       image: "/images/products/hair-fall-defense-shampoo-01.webp",
     });
     expect(subtotal([item])).toBe(259800);
   });
 
-  it("totals two sample-priced products from catalog prices", () => {
+  it("totals two products from catalog prices", () => {
     const items = reconcileCartItems(
       [
         stored(),
@@ -51,7 +51,7 @@ describe("stored cart reconciliation", () => {
   });
 
   it("drops entries the catalog cannot sell, unknown ids and mismatched handles", () => {
-    const unpriced = site.products.map((entry) => toShopProduct({ ...entry, samplePrice: null }));
+    const unpriced = site.products.map((entry) => toShopProduct({ ...entry, priceMinor: null }));
     expect(reconcileCartItems([stored()], unpriced)).toEqual([]);
     expect(
       reconcileCartItems(

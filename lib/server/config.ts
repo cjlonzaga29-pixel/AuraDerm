@@ -1,8 +1,9 @@
 import "server-only";
 import { launchTerms, type LaunchTerms } from "@/content/launch";
 import { getShopProducts, type ShopProduct } from "@/lib/catalog";
-import { feeDependsOnProvince, type DeliveryRule } from "@/lib/checkout/delivery";
+import type { DeliveryTerms } from "@/lib/checkout/delivery";
 import { launchBlockers } from "@/lib/checkout/launch";
+import type { OrderAccess } from "@/lib/server/storefront";
 
 // Server-side checkout configuration, read from environment variables only.
 // Nothing here is exposed to the browser: none of these names use the
@@ -10,10 +11,12 @@ import { launchBlockers } from "@/lib/checkout/launch";
 // a key) to client components.
 //
 // Checkout is off unless CHECKOUT_MODE is set. "test" opens only the separate
-// test path (/checkout/test). "live" opens real cash on delivery at /checkout,
-// but only when every owner-confirmed launch value exists and both the database
-// and the order sheet are configured; otherwise checkout stays closed (it never
-// falls back to test). "live" is about cash on delivery only: online payment is
+// test path (/checkout/test). "live" makes the backend take real cash on
+// delivery at /checkout, but only when every price is confirmed and both the
+// database and the order sheet are configured; otherwise checkout stays closed
+// (it never falls back to test). It does not open anything to the public: that
+// also needs the storefront gate (lib/server/storefront.ts) to be open and no
+// launchBlockers left. "live" is about cash on delivery only: online payment is
 // switched off in code (ONLINE_PAYMENT_ENABLED) in every mode, PayMongo keys
 // must still be sk_test_ keys, and there is no fallback to any other key.
 
@@ -40,8 +43,9 @@ export type CheckoutConfig = {
   supabase: SupabaseConfig | null;
   paymongo: PayMongoConfig | null;
   sheets: SheetsConfig | null;
-  /** Owner-confirmed delivery pricing; null until it is confirmed. */
-  delivery: DeliveryRule | null;
+  delivery: DeliveryTerms;
+  /** What the owner must still confirm before the public can place real orders. */
+  launchBlockers: string[];
   siteUrl: string | null;
   cronSecret: string | null;
 };
@@ -147,13 +151,14 @@ export function resolveCheckoutConfig(
   const paymongo = readPayMongoConfig(env, issues);
   const sheets = readSheetsConfig(env, issues);
 
+  const blockers = launchBlockers(terms, products);
+  const pricesConfirmed = products.length > 0 && products.every((p) => p.price.kind === "confirmed");
   let mode: CheckoutConfig["mode"] = "disabled";
   if (requested === "test") {
     if (supabase) mode = "test";
   } else if (requested === "live") {
-    const blockers = launchBlockers(terms, products);
-    if (blockers.length === 0 && supabase && sheets) mode = "live";
-    else issues.unshift(...blockers);
+    if (pricesConfirmed && supabase && sheets) mode = "live";
+    issues.unshift(...blockers);
   } else {
     issues.unshift("Checkout is not enabled (CHECKOUT_MODE).");
   }
@@ -168,6 +173,7 @@ export function resolveCheckoutConfig(
     paymongo,
     sheets,
     delivery: terms.delivery,
+    launchBlockers: blockers,
     siteUrl,
     cronSecret: env.CRON_SECRET?.trim() || null,
   };
@@ -177,23 +183,26 @@ export function resolveCheckoutConfig(
 export type PublicCheckoutStatus = {
   /** "live" is /checkout (real orders); "test" is /checkout/test. */
   channel: "live" | "test";
-  /** Whether this page can accept an order of its own kind right now. */
+  /** Whether this visitor can place an order of this page's kind right now. */
   open: boolean;
+  /** Open only to this signed-in previewer, not to the public. */
+  preview: boolean;
   /** /checkout only: real ordering is closed but the test path is available. */
   testPathAvailable: boolean;
-  deliveryConfigured: boolean;
-  /** The fee is known only once the customer gives a province. */
-  deliveryByProvince: boolean;
 };
 
 // Configuration details (variable names, hosts, blockers) stay on the server
 // and in the setup guide; the browser only gets plain flags.
-export function publicCheckoutStatus(config: CheckoutConfig, channel: "live" | "test"): PublicCheckoutStatus {
+export function publicCheckoutStatus(
+  config: CheckoutConfig,
+  channel: "live" | "test",
+  access: OrderAccess,
+): PublicCheckoutStatus {
+  const open = config.mode === channel && access !== "closed";
   return {
     channel,
-    open: config.mode === channel,
-    testPathAvailable: channel === "live" && config.mode === "test",
-    deliveryConfigured: config.delivery !== null,
-    deliveryByProvince: feeDependsOnProvince(config.delivery),
+    open,
+    preview: open && access === "preview",
+    testPathAvailable: channel === "live" && config.mode === "test" && access !== "closed",
   };
 }

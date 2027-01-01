@@ -3,6 +3,7 @@ import { Container } from "@/components/ui/Container";
 import { Logo } from "@/components/site/Logo";
 import { site } from "@/content/site";
 import { resolveCheckoutConfig } from "@/lib/server/config";
+import { publicCheckoutMode } from "@/lib/server/storefront";
 
 // Section links are root-relative ("/#…") so they reach the homepage sections
 // from every route; product pages have their own #ingredients anchor.
@@ -71,7 +72,7 @@ export function Footer() {
         </div>
 
         <div className="flex flex-col gap-3 border-t border-hairline pt-6">
-          <p className="font-sans text-xs leading-relaxed text-sage-muted">{site.previewNotice[resolveCheckoutConfig().mode]}</p>
+          <p className="font-sans text-xs leading-relaxed text-sage-muted">{site.previewNotice[publicCheckoutMode(resolveCheckoutConfig())]}</p>
           <p className="font-sans text-xs text-sage-muted">
             &copy; {year} {site.brand}
           </p>

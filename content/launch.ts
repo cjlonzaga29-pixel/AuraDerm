@@ -1,15 +1,15 @@
-import type { DeliveryRule } from "@/lib/checkout/delivery";
+import type { DeliveryTerms } from "@/lib/checkout/delivery";
 
 /**
- * Owner-confirmed terms for real cash-on-delivery (COD) orders. Everything is
- * null until the owner confirms it; nothing here may be guessed. Real ordering
- * stays closed while any entry is null or any product lacks a confirmed
+ * Owner-confirmed terms for real cash-on-delivery (COD) orders. An entry
+ * is null until the owner confirms it; nothing here may be guessed. Public
+ * ordering stays closed while any entry is null or any product lacks a confirmed
  * `priceMinor` in content/site.ts (see launchBlockers in lib/checkout/launch.ts),
  * whatever the environment says.
  */
 export type LaunchTerms = {
-  /** Delivery fee per area, and which areas are served. */
-  delivery: DeliveryRule | null;
+  /** Delivery is part of the product price; `areas` says where it is offered. */
+  delivery: DeliveryTerms;
   /** Delivery terms, one paragraph each; shown on /terms. */
   deliveryTerms: string[] | null;
   /** Returns and refunds terms, one paragraph each; shown on /terms. */
@@ -19,7 +19,9 @@ export type LaunchTerms = {
 };
 
 export const launchTerms: LaunchTerms = {
-  delivery: null,
+  // Confirmed (P4-P38): included in the displayed price, no fee added.
+  // Served areas are still to be confirmed.
+  delivery: { included: true, areas: null },
   deliveryTerms: null,
   returnsTerms: null,
   contact: null,
