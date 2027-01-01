@@ -2,8 +2,8 @@ import Link from "next/link";
 import { Logo } from "@/components/site/Logo";
 import { site } from "@/content/site";
 
-// Header and footer without store links: used by checkout (footer only), and
-// by the pages that stay public while the store is closed.
+// Header and footer without store links: used by checkout (footer only) and
+// by the owner sign-in at /preview.
 
 export function SimpleHeader() {
   return (

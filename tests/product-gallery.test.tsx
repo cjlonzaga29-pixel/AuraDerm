@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ProductGallery } from "@/components/shop/ProductGallery";
+import { StorefrontProvider } from "@/context/StorefrontContext";
 import type { CatalogImage } from "@/lib/catalog";
 
 // Static render checks of the gallery's structure. Interaction (thumbnails,
@@ -9,8 +10,12 @@ const front: CatalogImage = { src: "/front.webp", alt: "Front of the bottle", wi
 const back: CatalogImage = { src: "/back.webp", alt: "Back label", width: 1122, height: 1402, view: "back" };
 const both: CatalogImage = { src: "/both.webp", alt: "Front and back", width: 1920, height: 1080, view: "front-back" };
 
-const render = (images: CatalogImage[]) =>
-  renderToStaticMarkup(<ProductGallery name="Test Shampoo" category="Shampoo" images={images} />);
+const render = (images: CatalogImage[], comingSoon = false) =>
+  renderToStaticMarkup(
+    <StorefrontProvider comingSoon={comingSoon}>
+      <ProductGallery name="Test Shampoo" category="Shampoo" images={images} />
+    </StorefrontProvider>,
+  );
 
 describe("ProductGallery", () => {
   it("omits navigation for a single image but keeps enlarge, with no packaging caption", () => {
@@ -45,6 +50,15 @@ describe("ProductGallery", () => {
     expect(html.match(/aria-pressed="true"/g)).toHaveLength(1);
     // Overflow is measured in the browser, so the server render has no strip arrows.
     expect(html).not.toContain("Scroll thumbnails");
+  });
+
+  it("while Coming Soon, blurs the main image and every thumbnail, labels it once and has no enlarge", () => {
+    const html = render([front, back, both], true);
+    expect(html.match(/product-soon/g)).toHaveLength(4);
+    expect(html.match(/Coming soon/g)).toHaveLength(1);
+    expect(html).not.toMatch(/Enlarge image|cursor-zoom-in/);
+    expect(html).toContain('aria-label="Next image"');
+    expect(render([front, back, both])).not.toMatch(/product-soon|Coming soon/);
   });
 
   it("falls back to the labelled placeholder with no images", () => {

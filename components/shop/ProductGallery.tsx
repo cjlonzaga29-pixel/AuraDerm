@@ -19,6 +19,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
+import { SOON_FRAME, useComingSoon } from "@/context/StorefrontContext";
 import { cn } from "@/lib/utils";
 import { containedRect, magnify, zoomFor, type MagnifierView, type Rect } from "@/lib/magnifier";
 import type { CatalogImage, ProductCategory } from "@/lib/catalog";
@@ -86,7 +87,11 @@ const controlClass =
 // switching image or opening the dialog dismisses it. Clicking or tapping the
 // image, or the Enlarge button, opens the dialog: the keyboard and touch route
 // to the same close look.
+//
+// While products are Coming Soon there is no close look at all: no preview, no
+// dialog, and every view and thumbnail stays blurred.
 export function ProductGallery({ name, category, images, className }: Props) {
+  const comingSoon = useComingSoon();
   const [active, setActive] = useState(0);
   const [zoomOpen, setZoomOpen] = useState(false);
   const [hover, setHover] = useState<Hover | null>(null);
@@ -257,7 +262,7 @@ export function ProductGallery({ name, category, images, className }: Props) {
           image={current}
           priority
           className={className}
-          imageProps={imageProps}
+          imageProps={comingSoon ? { draggable: false } : imageProps}
         />
 
         {view ? (
@@ -301,52 +306,54 @@ export function ProductGallery({ name, category, images, className }: Props) {
           </>
         ) : null}
 
-        <Dialog open={zoomOpen} onOpenChange={setZoomOpen}>
-          <DialogTrigger asChild>
-            <button
-              type="button"
-              aria-label={`Enlarge image: ${current.alt}`}
-              className={cn(controlClass, "absolute top-3 right-3")}
+        {comingSoon ? null : (
+          <Dialog open={zoomOpen} onOpenChange={setZoomOpen}>
+            <DialogTrigger asChild>
+              <button
+                type="button"
+                aria-label={`Enlarge image: ${current.alt}`}
+                className={cn(controlClass, "absolute top-3 right-3")}
+              >
+                <Expand className="size-4" aria-hidden="true" />
+              </button>
+            </DialogTrigger>
+            <DialogContent
+              onKeyDown={onZoomKeyDown}
+              className="max-h-[calc(100dvh-2rem)] w-full max-w-[calc(100%-2rem)] gap-3 border-hairline bg-forest-deep p-3 text-cream sm:max-w-4xl sm:p-4 [&>button:last-child]:text-cream"
+              data-testid="gallery-dialog"
             >
-              <Expand className="size-4" aria-hidden="true" />
-            </button>
-          </DialogTrigger>
-          <DialogContent
-            onKeyDown={onZoomKeyDown}
-            className="max-h-[calc(100dvh-2rem)] w-full max-w-[calc(100%-2rem)] gap-3 border-hairline bg-forest-deep p-3 text-cream sm:max-w-4xl sm:p-4 [&>button:last-child]:text-cream"
-            data-testid="gallery-dialog"
-          >
-            <DialogTitle className="sr-only">
-              {name}
-              {multiple ? ` — ${position}` : ""}
-            </DialogTitle>
-            <DialogDescription className="sr-only">{current.alt}</DialogDescription>
-            <div className="flex items-center justify-center" {...swipe}>
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={current.src}
-                alt={current.alt}
-                width={current.width}
-                height={current.height}
-                className="max-h-[calc(100dvh-7rem)] w-auto max-w-full object-contain"
-              />
-            </div>
-            {multiple ? (
-              <div className="flex items-center justify-between gap-3">
-                <button type="button" aria-label="Previous image" onClick={() => go(-1)} className={controlClass}>
-                  <ChevronLeft className="size-4" aria-hidden="true" />
-                </button>
-                <p className="font-sans text-sm text-sage-muted" aria-live="polite">
-                  {viewLabel ? `${viewLabel} · ` : ""}
-                  {position}
-                </p>
-                <button type="button" aria-label="Next image" onClick={() => go(1)} className={controlClass}>
-                  <ChevronRight className="size-4" aria-hidden="true" />
-                </button>
+              <DialogTitle className="sr-only">
+                {name}
+                {multiple ? ` — ${position}` : ""}
+              </DialogTitle>
+              <DialogDescription className="sr-only">{current.alt}</DialogDescription>
+              <div className="flex items-center justify-center" {...swipe}>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={current.src}
+                  alt={current.alt}
+                  width={current.width}
+                  height={current.height}
+                  className="max-h-[calc(100dvh-7rem)] w-auto max-w-full object-contain"
+                />
               </div>
-            ) : null}
-          </DialogContent>
-        </Dialog>
+              {multiple ? (
+                <div className="flex items-center justify-between gap-3">
+                  <button type="button" aria-label="Previous image" onClick={() => go(-1)} className={controlClass}>
+                    <ChevronLeft className="size-4" aria-hidden="true" />
+                  </button>
+                  <p className="font-sans text-sm text-sage-muted" aria-live="polite">
+                    {viewLabel ? `${viewLabel} · ` : ""}
+                    {position}
+                  </p>
+                  <button type="button" aria-label="Next image" onClick={() => go(1)} className={controlClass}>
+                    <ChevronRight className="size-4" aria-hidden="true" />
+                  </button>
+                </div>
+              ) : null}
+            </DialogContent>
+          </Dialog>
+        )}
 
         {multiple ? (
           <>
@@ -406,6 +413,7 @@ export function ProductGallery({ name, category, images, className }: Props) {
                 className={cn(
                   "size-16 shrink-0 overflow-hidden rounded-card border-2 bg-linen transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:size-[4.5rem]",
                   i === index ? "border-gold ring-1 ring-gold/60" : "border-hairline opacity-80 hover:border-gold/50 hover:opacity-100",
+                  comingSoon && SOON_FRAME,
                 )}
               >
                 {/* eslint-disable-next-line @next/next/no-img-element */}

@@ -45,7 +45,7 @@ export default function TermsPage() {
             ? "You can browse products, read product information and order with cash on delivery."
             : storeOpen
               ? "You can browse products, read product information and try the bag, but the store is not yet selling products."
-              : "The store is coming soon: its shop, bag and checkout are not open to the public yet, and it is not yet selling products."}
+              : "The store is coming soon: you can browse products and read product information, but products cannot be ordered yet."}
         </p>
       </LegalSection>
 

@@ -1,17 +1,16 @@
 import type { ReactNode } from "react";
 import { Footer } from "@/components/site/Footer";
 import { Nav } from "@/components/site/Nav";
-import { SimpleFooter, SimpleHeader } from "@/components/site/SimpleFooter";
 import { CartSheet } from "@/components/store/CartSheet";
 import { Container } from "@/components/ui/Container";
 import { DisplayHeading } from "@/components/ui/DisplayHeading";
 import { Eyebrow } from "@/components/ui/Eyebrow";
-import { canSeeStore } from "@/lib/server/storefront";
-import { pageVisitor } from "@/lib/server/visitor";
+import { StorefrontProvider } from "@/context/StorefrontContext";
+import { productsComingSoon } from "@/lib/server/visitor";
 
 // Shared frame for /privacy and /terms: page header, a draft notice while
 // business details are outstanding, then prose sections at a readable measure.
-// Both stay public while the store is closed, then without links into it.
+// They sit outside the store layout, so they carry its chrome themselves.
 
 export const LEGAL_UPDATED = { iso: "2027-01-01", label: "1 January 2027" };
 
@@ -27,11 +26,9 @@ export async function LegalPage({
   draftNotice?: ReactNode;
   children: ReactNode;
 }) {
-  const storeVisible = canSeeStore(await pageVisitor());
-
   return (
-    <>
-      {storeVisible ? <Nav variant="page" /> : <SimpleHeader />}
+    <StorefrontProvider comingSoon={await productsComingSoon()}>
+      <Nav variant="page" />
       <main className="flex-1 pt-28 pb-24 lg:pt-36 lg:pb-32">
         <Container>
           <article className="mx-auto flex max-w-[68ch] flex-col gap-10">
@@ -57,15 +54,9 @@ export async function LegalPage({
           </article>
         </Container>
       </main>
-      {storeVisible ? (
-        <>
-          <Footer />
-          <CartSheet />
-        </>
-      ) : (
-        <SimpleFooter />
-      )}
-    </>
+      <Footer />
+      <CartSheet />
+    </StorefrontProvider>
   );
 }
 

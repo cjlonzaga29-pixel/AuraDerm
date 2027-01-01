@@ -250,6 +250,20 @@ body:has([role="dialog"][data-state="open"]) [data-sticky-purchase] {
   display: none;
 }
 
+/* Coming Soon product imagery (context/StorefrontContext): a blur in proportion
+   to the frame, so cards, galleries and thumbnails look alike. The frame clips
+   it, and the slight enlargement keeps the faded edge outside the frame. Labels
+   are siblings of the image, so they stay sharp. */
+.product-soon {
+  container-type: inline-size;
+  overflow: hidden;
+}
+
+.product-soon > img {
+  filter: blur(clamp(2.5px, 3cqi, 16px));
+  transform: scale(1.06);
+}
+
 /* Checkout (components/checkout): a warm ivory form surface inside the forest
    frame. Scoped to .checkout so no other route picks these tokens up. Measured
    on ivory: ink 13.9:1, muted 6.3:1, error 6.8:1, field border 3.8:1. */

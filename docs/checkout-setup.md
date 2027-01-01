@@ -8,16 +8,19 @@ Two separate settings control it. Changing one never does the other's job.
 
 | Setting | Question it answers | Values |
 | --- | --- | --- |
-| `STOREFRONT` | Who may reach the store? | `open`: everyone. Anything else, or unset: **Coming Soon**. |
+| `STOREFRONT` | Who may shop? | `open`: everyone. Anything else, or unset: **Coming Soon**. |
 | `CHECKOUT_MODE` | What orders does the backend take? | `live`: real COD orders. `test`: test orders. Otherwise: none. |
 
 ## The launch gate (`STOREFRONT`)
 
 While the store is closed (`proxy.ts`, `lib/server/storefront.ts`):
 
-- `/` shows the Coming Soon page. Every other page, including direct `/shop`,
-  product and `/checkout` links, redirects there.
-- `/privacy` and `/terms` stay readable, without links into the store.
+- The homepage, `/shop`, product pages, `/about`, `/privacy` and `/terms` can be
+  browsed. Product images are blurred under a "Coming soon" label, close-up views
+  are off, and there are no buy buttons (`context/StorefrontContext.tsx`). The
+  blur is a visual treatment only: the image files themselves stay public.
+- A bag saved earlier is kept and says its products are not available yet.
+- `/checkout` and every unlisted page redirect to `/`.
 - `/api/checkout/*` answers 503 `store_not_open`. The order endpoint checks the
   gate again itself, so it does not rely on the proxy.
 - The sheet retry and webhook endpoints still run; they authenticate each call.
@@ -28,7 +31,7 @@ A new route is closed by default: public ones are listed in `ALWAYS_PUBLIC`.
 
 Set `STORE_PREVIEW_SECRET` (at least 32 random characters) and open `/preview`.
 Entering the key sets a signed, HttpOnly cookie in that browser for 8 hours, and
-the whole store becomes visible there. Without the variable there is no preview.
+there the store works as if open: sharp images, buy buttons and checkout. Without the variable there is no preview.
 Query parameters do nothing. To sign everyone out, change the key and redeploy.
 
 With `CHECKOUT_MODE=live`, the preview shows the real COD checkout and can place
@@ -96,7 +99,7 @@ same names.
 
 | Name | Purpose |
 | --- | --- |
-| `STOREFRONT` | `open` opens the store to the public. Anything else shows Coming Soon. |
+| `STOREFRONT` | `open` opens the store to the public. Anything else shows products as Coming Soon. |
 | `STORE_PREVIEW_SECRET` | Owner preview key for `/preview`, at least 32 characters. Optional. |
 | `CHECKOUT_MODE` | `test` or `live`; see above. Anything else closes checkout. |
 | `SITE_URL` | Public origin used for PayMongo success/cancel URLs, e.g. `https://<your-domain>`. Defaults to the request origin. |
@@ -186,7 +189,7 @@ Test orders never count.
    contact) from the owner's confirmed values only. Merge through a pull request.
    Prices are already confirmed: PHP 1,299 each, delivery included.
 3. In Vercel (Production), set `CHECKOUT_MODE=live` and `STORE_PREVIEW_SECRET`,
-   then redeploy. The public still sees Coming Soon.
+   then redeploy. The public still sees products as Coming Soon.
 4. Sign in at `/preview` and check that `/checkout` shows "Place COD order" with
    "Delivery: Included" and the right total. Place one order named
    `TEST — DO NOT FULFILL` and check that it arrives in "COD Orders" once.

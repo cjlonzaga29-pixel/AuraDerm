@@ -21,15 +21,17 @@ describe("storefront launch gate", () => {
     expect(storefrontOpen({ STOREFRONT: " Open " })).toBe(true);
   });
 
-  it("while closed, shows Coming Soon at / and gates every route not listed as public", () => {
-    expect(gateDecision("/", PUBLIC)).toBe("coming_soon");
-    for (const path of ["/shop", "/shop/hair-fall-defense-shampoo", "/checkout", "/checkout/test", "/checkout/result", "/about", "/styleguide", "/SHOP", "//shop", "/privacy/x", "/some-future-page"]) {
+  it("while closed, lets everyone browse, and gates checkout, the API and every route not listed as public", () => {
+    for (const path of ["/", "/shop", "/shop/hair-fall-defense-shampoo", "/about"]) {
+      expect(gateDecision(path, PUBLIC), path).toBe("pass");
+    }
+    for (const path of ["/coming-soon", "/shop/a/b", "/shop/../checkout", "/checkout", "/checkout/test", "/checkout/result", "/styleguide", "/SHOP", "//shop", "/privacy/x", "/some-future-page"]) {
       expect(gateDecision(path, PUBLIC), path).toBe("home");
     }
     for (const path of ["/api/checkout/orders", "/api/checkout/quote", "/api/checkout/status", "/api/future"]) {
       expect(gateDecision(path, PUBLIC), path).toBe("api_closed");
     }
-    for (const path of ["/privacy", "/terms", "/coming-soon", "/preview", "/api/internal/sheet-sync"]) {
+    for (const path of ["/privacy", "/terms", "/preview", "/api/internal/sheet-sync"]) {
       expect(gateDecision(path, PUBLIC), path).toBe("pass");
     }
   });
@@ -38,7 +40,6 @@ describe("storefront launch gate", () => {
     for (const visitor of [{ open: true, preview: false }, { open: false, preview: true }]) {
       for (const path of ["/", "/shop", "/checkout", "/api/checkout/orders"]) expect(gateDecision(path, visitor), path).toBe("pass");
     }
-    expect(gateDecision("/coming-soon", { open: true, preview: false })).toBe("home");
   });
 
   it("signs a preview in with the right key only, until it expires or the key changes", () => {

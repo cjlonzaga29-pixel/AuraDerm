@@ -1,5 +1,9 @@
+"use client";
+
 import type { ComponentProps } from "react";
 import { cn } from "@/lib/utils";
+import { site } from "@/content/site";
+import { SOON_FRAME, useComingSoon } from "@/context/StorefrontContext";
 import type { CatalogImage, ProductCategory } from "@/lib/catalog";
 
 type Props = {
@@ -71,7 +75,8 @@ function Sprig({ className }: { className?: string }) {
 // Product media slot. Without an approved image it shows a quiet,
 // clearly-labelled placeholder (never presented as a photo of the product);
 // an `image` drops into the same frame with no layout change. Generated
-// packaging mockups say so in their alt text.
+// packaging mockups say so in their alt text. While products are Coming Soon the
+// image is blurred inside its frame and a sharp label sits over it.
 export function ProductVisual({
   name,
   category,
@@ -81,10 +86,12 @@ export function ProductVisual({
   className,
   imageProps,
 }: Props) {
+  const comingSoon = useComingSoon();
+
   if (image) {
     return (
       <figure
-        className={cn("relative overflow-hidden rounded-card bg-forest-panel", className)}
+        className={cn("relative overflow-hidden rounded-card bg-forest-panel", comingSoon && SOON_FRAME, className)}
         data-testid="product-image"
       >
         {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -98,6 +105,16 @@ export function ProductVisual({
           decoding="async"
           className={cn("size-full", fit === "contain" ? "object-contain" : "object-cover", imageProps?.className)}
         />
+        {comingSoon ? (
+          <figcaption className="pointer-events-none absolute inset-0 flex items-center justify-center">
+            <span
+              data-testid="coming-soon-label"
+              className="rounded-full border border-gold/60 bg-forest-deep/90 px-4 py-1.5 font-sans text-sm whitespace-nowrap text-gold"
+            >
+              {site.comingSoon.label}
+            </span>
+          </figcaption>
+        ) : null}
       </figure>
     );
   }
