@@ -86,8 +86,9 @@ PayMongo.
 - Accepted items leave the bag only after the order is durably recorded. Buy
   now never changes the bag.
 - Delivery is included in the product price. No fee is ever added: the order is
-  stored with `shipping_minor = 0`, and its total is the sum of its items. Once
-  the served provinces are listed in `content/launch.ts`, others are refused.
+  stored with `shipping_minor = 0`, and its total is the sum of its items.
+  Delivery is nationwide (`areas: "all"` in `content/launch.ts`); if provinces
+  are listed there instead, others are refused.
 - Customer details never appear in logs. Logs carry order references and
   error kinds only.
 
@@ -185,9 +186,12 @@ Test orders never count.
    version, then check it (`docs/cod-apps-script.md`, "Updating the script").
    Do this **first**: the older script refuses live orders, which would then
    wait in the queue.
-2. Fill in `content/launch.ts` (delivery areas, delivery terms, returns terms,
-   contact) from the owner's confirmed values only. Merge through a pull request.
-   Prices are already confirmed: PHP 1,299 each, delivery included.
+2. Fill in the store `contact` in `content/launch.ts` from the owner's confirmed
+   value only; ordering stays closed without it. Check the proposed commitments
+   marked `OWNER REVIEW` in the same file (preparation, delivery, reporting and
+   refund times, and return shipping). Merge through a pull request. Already set:
+   the delivery areas, the delivery and returns policies (public on `/terms`, as
+   applying once ordering opens), and prices of PHP 1,299 each, delivery included.
 3. In Vercel (Production), set `CHECKOUT_MODE=live` and `STORE_PREVIEW_SECRET`,
    then redeploy. The public still sees products as Coming Soon.
 4. Sign in at `/preview` and check that `/checkout` shows "Place COD order" with

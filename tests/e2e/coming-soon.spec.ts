@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { launchTerms } from "../../content/launch";
 import { PREVIEW_KEY } from "../support/preview-key";
 
 // Runs against a server with the launch gate closed and the live COD
@@ -201,6 +202,25 @@ test.describe("public visitors", () => {
     }
     await expect(page.locator("#packaging-and-prices")).toContainText("include delivery");
   });
+
+  for (const width of WIDTHS) {
+    test(`the delivery and returns policies are readable in full at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto("/terms");
+      for (const [id, sections] of [["delivery", launchTerms.deliveryTerms], ["returns", launchTerms.returnsTerms]] as const) {
+        const policy = page.locator(`#${id}`);
+        await expect(policy).toContainText("These policies apply to orders placed once ordering opens.");
+        // textContent is the text a reader gets, so "J&T" compares as written.
+        expect(await policy.locator("h3").allTextContents()).toEqual(sections!.flatMap((s) => s.title ?? []));
+        expect(await policy.locator("div > div > p").allTextContents()).toEqual(sections!.flatMap((s) => s.paragraphs));
+        await policy.screenshot({ path: `test-results/policy-${id}-${width}.png` });
+      }
+      // No contact is invented while the owner has not supplied one.
+      await expect(page.locator("#contact")).toContainText("have not been published yet");
+      await expect(page.locator('a[href^="mailto:"], a[href^="tel:"]')).toHaveCount(0);
+      await noOverflow(page, `/terms at ${width}`);
+    });
+  }
 });
 
 test.describe("owner preview", () => {

@@ -87,11 +87,14 @@ test.describe("footer and legal pages P4-P17", () => {
     await expect(page.locator("main")).not.toContainText("[");
   });
 
-  test("terms reflect the switched-off checkout and make no sale, refund or shipping promises", async ({ page }) => {
+  test("terms reflect the switched-off checkout and say when the store policies apply", async ({ page }) => {
     await page.goto("/terms");
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Terms & Conditions");
     await expect(page.getByRole("note")).toContainText("Preview terms.");
     await expect(page.locator("#bag-and-checkout")).toContainText("Checkout is switched off");
+    for (const id of ["delivery", "returns"]) {
+      await expect(page.locator(`#${id}`)).toContainText("These policies apply to orders placed once ordering opens.");
+    }
     await expect(page.locator("main")).not.toContainText(/no refunds|free shipping|governing law|sample price/i);
     await expect(page.locator("main")).not.toContainText("[");
   });
