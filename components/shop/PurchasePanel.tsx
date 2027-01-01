@@ -5,6 +5,8 @@ import { useRouter } from "next/navigation";
 import { Minus, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { PriceTag } from "@/components/shop/PriceTag";
+import { site } from "@/content/site";
+import { useComingSoon } from "@/context/StorefrontContext";
 import { useCart } from "@/hooks/useCart";
 import { formatMoney } from "@/lib/money";
 import { MAX_LINE_QUANTITY } from "@/lib/checkout/limits";
@@ -14,7 +16,8 @@ import type { Product } from "@/types/store";
 // Quantity, Add to bag and Buy now, wired to the shared CartContext/CartSheet.
 // Products without a usable price arrive with a null cartProduct: no controls
 // render, only a single availability note, and addItem is never reachable.
-// Buy now takes only this product and quantity to checkout and leaves the bag
+// While products are Coming Soon the price shows with that status instead of
+// any buy control. Buy now takes only this product and quantity to checkout and leaves the bag
 // untouched. Below lg a sticky bar repeats Add to bag only once these
 // controls have scrolled out of view above. `children` (e.g. highlights)
 // sit between the price and the controls.
@@ -30,6 +33,7 @@ export function PurchasePanel({
   children?: ReactNode;
 }) {
   const { addItem, openCart } = useCart();
+  const comingSoon = useComingSoon();
   const router = useRouter();
   const [quantity, setQuantity] = useState(1);
   const controlsRef = useRef<HTMLDivElement>(null);
@@ -80,6 +84,22 @@ export function PurchasePanel({
           </p>
         </div>
       </>
+    );
+  }
+
+  if (comingSoon) {
+    return (
+      <div className="flex flex-col gap-4" data-testid="purchase-panel">
+        <PriceTag price={price} size="lg" />
+        {children}
+        <div
+          data-testid="availability"
+          className="flex flex-col gap-1 rounded-card border border-gold/40 bg-glass-inset px-5 py-4 font-sans"
+        >
+          <p className="text-base font-medium text-gold">{site.comingSoon.label}</p>
+          <p className="text-base leading-relaxed text-cream">{site.comingSoon.product}</p>
+        </div>
+      </div>
     );
   }
 

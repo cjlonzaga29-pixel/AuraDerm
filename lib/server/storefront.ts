@@ -2,11 +2,13 @@ import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import type { CheckoutConfig, Env } from "@/lib/server/config";
 
 // The storefront launch gate. It is separate from CHECKOUT_MODE: that setting
-// says what kind of orders the backend takes, this one says who may reach the
-// store at all. The store is closed unless STOREFRONT is exactly "open", so a
-// missing or mistyped value shows Coming Soon.
+// says what kind of orders the backend takes, this one says who may shop at
+// all. The store is closed unless STOREFRONT is exactly "open", so a missing or
+// mistyped value shows Coming Soon.
 //
-// While it is closed, only a signed-in previewer gets past: the owner enters
+// While it is closed, everyone can browse the site with its products marked
+// Coming Soon, but the bag's checkout and the store API are shut. Only a
+// signed-in previewer gets past that: the owner enters
 // STORE_PREVIEW_SECRET at /preview and receives an expiring, signed, HttpOnly
 // cookie. No query parameter or browser-side flag opens anything.
 //
@@ -71,12 +73,16 @@ export function requestVisitor(request: Request, env: Env = process.env): Visito
   return visitorFor(pair?.slice(PREVIEW_COOKIE.length + 1), env);
 }
 
-export const canSeeStore = (visitor: Visitor) => visitor.open || visitor.preview;
+/** May use checkout and its API. While false, products show as Coming Soon. */
+export const canShop = (visitor: Visitor) => visitor.open || visitor.preview;
 
-// Everything not listed is closed, so a new route is gated by default. The
+// Everything not listed is closed, so a new route is gated by default. Pages
+// here are for browsing only; none of them can place an order. The
 // internal and webhook endpoints authenticate every call themselves.
 const ALWAYS_PUBLIC = new Set([
-  "/coming-soon",
+  "/",
+  "/shop",
+  "/about",
   "/privacy",
   "/terms",
   "/preview",
@@ -85,12 +91,13 @@ const ALWAYS_PUBLIC = new Set([
   "/api/paymongo/webhook",
 ]);
 
-export type GateDecision = "pass" | "coming_soon" | "home" | "api_closed";
+// One product page; an unknown handle gets the shop's own 404.
+const PRODUCT_PAGE = /^\/shop\/[a-z0-9-]+$/;
+
+export type GateDecision = "pass" | "home" | "api_closed";
 
 export function gateDecision(pathname: string, visitor: Visitor): GateDecision {
-  if (visitor.open && pathname === "/coming-soon") return "home";
-  if (canSeeStore(visitor) || ALWAYS_PUBLIC.has(pathname)) return "pass";
-  if (pathname === "/") return "coming_soon";
+  if (canShop(visitor) || ALWAYS_PUBLIC.has(pathname) || PRODUCT_PAGE.test(pathname)) return "pass";
   return pathname === "/api" || pathname.startsWith("/api/") ? "api_closed" : "home";
 }
 

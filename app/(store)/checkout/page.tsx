@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { CheckoutPage } from "@/components/checkout/CheckoutPage";
 import { publicCheckoutStatus, resolveCheckoutConfig } from "@/lib/server/config";
-import { canSeeStore, orderAccess } from "@/lib/server/storefront";
+import { canShop, orderAccess } from "@/lib/server/storefront";
 import { pageVisitor } from "@/lib/server/visitor";
 
 export const metadata: Metadata = {
@@ -13,7 +13,7 @@ export const metadata: Metadata = {
 // lib/server/storefront.ts (orderAccess), on top of lib/server/config.ts.
 export default async function Page(props: PageProps<"/checkout">) {
   const visitor = await pageVisitor();
-  if (!canSeeStore(visitor)) redirect("/");
+  if (!canShop(visitor)) redirect("/");
   const config = resolveCheckoutConfig();
   return (
     <CheckoutPage

@@ -103,8 +103,8 @@ export type SocialLink = {
 };
 
 export type Site = {
-  /** The public page shown until the store opens (app/(gate)/coming-soon). */
-  comingSoon: { headline: string; accentWord: string; body: string };
+  /** Product status shown until the store opens (context/StorefrontContext). */
+  comingSoon: { label: string; product: string; bag: string };
   brand: string;
   commerce: boolean;
   hero: {
@@ -184,9 +184,9 @@ export const site: Site = {
   brand: "AuraDerm Botanicals",
   commerce: false,
   comingSoon: {
-    headline: "Coming soon",
-    accentWord: "soon",
-    body: "A botanical hair and scalp care collection is on its way: daily cleansing, conditioning and leave-on scalp care, from scalp to strand.",
+    label: "Coming soon",
+    product: "This product is not available to order yet.",
+    bag: "These products are not available to order yet. Your bag stays saved in this browser.",
   },
   hero: {
     headline: "Rooted in nature. Made for your hair.",

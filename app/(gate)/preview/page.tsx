@@ -12,7 +12,7 @@ export const metadata: Metadata = {
   robots: { index: false, follow: false },
 };
 
-// Owner sign-in to see the store before launch. Plain forms: no script needed.
+// Owner sign-in to use the store before launch. Plain forms: no script needed.
 export default async function PreviewPage(props: PageProps<"/preview">) {
   const { error } = await props.searchParams;
   const { preview } = await pageVisitor();
@@ -31,7 +31,7 @@ export default async function PreviewPage(props: PageProps<"/preview">) {
           {preview ? (
             <>
               <p className="text-base leading-relaxed text-sage-muted">
-                You are signed in. The store is visible in this browser only, for up to 8 hours.
+                You are signed in. In this browser only, for up to 8 hours, products show without the Coming Soon treatment and checkout can be tried.
               </p>
               <Button variant="primary" size="cta" href="/" className="justify-center">
                 Open the store

@@ -11,11 +11,15 @@ import {
 } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
+import { site } from "@/content/site";
+import { SOON_FRAME, useComingSoon } from "@/context/StorefrontContext";
 import { useCart } from "@/hooks/useCart";
 import { formatMoney } from "@/lib/money";
+import { cn } from "@/lib/utils";
 
 export function CartSheet() {
   const { items, isOpen, closeCart, updateQuantity, removeItem, subtotalMinor } = useCart();
+  const comingSoon = useComingSoon();
 
   return (
     <Sheet open={isOpen} onOpenChange={(open) => !open && closeCart()}>
@@ -42,12 +46,13 @@ export function CartSheet() {
                   key={item.productId}
                   className="flex gap-4 border-b border-border pb-4 last:border-b-0"
                 >
-                  <div className="size-20 shrink-0 overflow-hidden rounded-card bg-muted">
+                  <div className={cn("size-20 shrink-0 overflow-hidden rounded-card bg-muted", comingSoon && SOON_FRAME)}>
                     {item.image ? (
                       // eslint-disable-next-line @next/next/no-img-element
                       <img
                         src={item.image}
                         alt={item.title}
+                        draggable={false}
                         className="size-full object-contain"
                       />
                     ) : (
@@ -116,23 +121,30 @@ export function CartSheet() {
 
               <Separator className="bg-border" />
 
-              <Button
-                variant="primary"
-                className="w-full justify-center"
-                href="/checkout"
-                anchorProps={{
-                  onClick: (event) => {
-                    closeCart();
-                    // Already on bag checkout (opened from "Back to bag"): just
-                    // close, so the form keeps what was typed. Buy now still
-                    // navigates to the bag checkout.
-                    const { pathname, search } = window.location;
-                    if (pathname.startsWith("/checkout") && pathname !== "/checkout/result" && !new URLSearchParams(search).has("buy")) event.preventDefault();
-                  },
-                }}
-              >
-                Go to checkout
-              </Button>
+              {comingSoon ? (
+                <div data-testid="bag-coming-soon" className="flex flex-col gap-1 font-sans text-sm text-forest-deep">
+                  <p className="font-medium">{site.comingSoon.label}</p>
+                  <p className="leading-relaxed">{site.comingSoon.bag}</p>
+                </div>
+              ) : (
+                <Button
+                  variant="primary"
+                  className="w-full justify-center"
+                  href="/checkout"
+                  anchorProps={{
+                    onClick: (event) => {
+                      closeCart();
+                      // Already on bag checkout (opened from "Back to bag"): just
+                      // close, so the form keeps what was typed. Buy now still
+                      // navigates to the bag checkout.
+                      const { pathname, search } = window.location;
+                      if (pathname.startsWith("/checkout") && pathname !== "/checkout/result" && !new URLSearchParams(search).has("buy")) event.preventDefault();
+                    },
+                  }}
+                >
+                  Go to checkout
+                </Button>
+              )}
             </SheetFooter>
           </>
         )}

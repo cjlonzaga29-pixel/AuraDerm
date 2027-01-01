@@ -116,7 +116,7 @@ describe("content model", () => {
 describe("coming soon", () => {
   it("promises no date, contact, sign-up or price", () => {
     const text = Object.values(site.comingSoon).join(" ");
-    expect(text).toMatch(/hair and scalp care collection/);
+    expect(site.comingSoon.label).toBe("Coming soon");
     expect(text).not.toMatch(/\d|₱|@|january|week|month|subscribe|newsletter|email|notify/i);
   });
 });

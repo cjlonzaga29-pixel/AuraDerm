@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { PurchasePanel } from "@/components/shop/PurchasePanel";
 import { CartProvider } from "@/context/CartContext";
+import { StorefrontProvider } from "@/context/StorefrontContext";
 import { getShopProduct, toShopProduct } from "@/lib/catalog";
 import { site } from "@/content/site";
 import type { ShopProduct } from "@/lib/catalog";
@@ -9,10 +10,12 @@ import type { ShopProduct } from "@/lib/catalog";
 // Static rendering has no App Router mounted.
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 
-const render = (product: ShopProduct) =>
+const render = (product: ShopProduct, comingSoon = false) =>
   renderToStaticMarkup(
     <CartProvider>
-      <PurchasePanel name={product.name} price={product.price} cartProduct={product.cartProduct} />
+      <StorefrontProvider comingSoon={comingSoon}>
+        <PurchasePanel name={product.name} price={product.price} cartProduct={product.cartProduct} />
+      </StorefrontProvider>
     </CartProvider>,
   );
 
@@ -28,6 +31,14 @@ describe("PurchasePanel", () => {
     expect(html).not.toMatch(/place order|pay now/i);
     // The sticky bar only appears once the main controls scroll away.
     expect(html).not.toContain("sticky-purchase-bar");
+  });
+
+  it("while Coming Soon, keeps the confirmed price but has no buy controls", () => {
+    const html = render(getShopProduct("hair-fall-defense-scalp-vitamin-serum")!, true);
+    expect(html).toContain("₱1,299.00");
+    expect(html).toContain("Coming soon");
+    expect(html).toContain("not available to order yet");
+    expect(html).not.toMatch(/<button|Add to bag|Buy now|aria-label="Quantity"/);
   });
 
   it("keeps the unpriced fallback with no buy controls", () => {

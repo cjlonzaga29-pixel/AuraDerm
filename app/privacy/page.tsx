@@ -56,10 +56,10 @@ export default function PrivacyPage() {
           </p>
         ) : (
           <p>
-            {storeOpen ? null : "The store is coming soon: its shop, bag and checkout are not open to the public yet. "}
+            {storeOpen ? null : "The store is coming soon: you can browse its products, but they cannot be ordered yet. "}
             <strong>Checkout is switched off on this website.</strong> No order, contact or delivery
             details can be submitted, so none are collected. The sections below on the bag and
-            checkout describe how information will be handled once they open.
+            checkout describe how information is handled when they are used.
           </p>
         )}
       </LegalSection>
