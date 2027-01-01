@@ -84,7 +84,7 @@ export type SustainabilityItem = {
 export type HomeQuestionLink = { label: string; href: string };
 
 /** Checkout availability as resolved on the server (lib/server/config.ts). */
-export type CheckoutMode = "test" | "disabled";
+export type CheckoutMode = "live" | "test" | "disabled";
 
 /**
  * Editorial guidance drawn from the catalog and product copy. An answer that
@@ -162,9 +162,17 @@ export type Site = {
     subcopy: string;
     cta: { label: string; href: string };
   };
-  previewNotice: string;
+  /** Footer line, per checkout mode. */
+  previewNotice: Record<CheckoutMode, string>;
   social: SocialLink[];
 };
+
+const PREVIEW_NOTICE =
+  "Design preview: product images show illustrative packaging, and prices are samples for testing. Ordering is not open yet.";
+const PRICES_NOT_FINAL =
+  "Not yet. The prices shown are sample prices for testing the bag and checkout, not retail prices. Product images are illustrative packaging mockups, and sizes are not yet confirmed.";
+const ORDERS_NOT_OPEN =
+  "Not yet. Ordering will open, with cash on delivery, once retail prices, delivery pricing and store policies are confirmed.";
 
 // Owner-authorized sample price (PHP 1,299) so the bag can be tested end to
 // end. Confirmed retail prices stay null; nothing here is a retail price.
@@ -734,15 +742,18 @@ export const site: Site = {
       },
       {
         question: "Are these the final prices and packaging?",
-        answer:
-          "Not yet. The prices shown are sample prices for testing the bag and checkout, not retail prices. Product images are illustrative packaging mockups, and sizes are not yet confirmed.",
+        answer: {
+          live: "The prices shown are the prices you pay, before delivery. Product images are illustrative packaging mockups, so the packaging you receive may look different.",
+          test: PRICES_NOT_FINAL,
+          disabled: PRICES_NOT_FINAL,
+        },
       },
       {
         question: "Can I place an order?",
         answer: {
-          test: "Not a real one yet. Checkout is open in test mode only: test orders use sample prices, are never fulfilled and take no real payment. Real orders will open once retail prices, delivery pricing and store policies are confirmed.",
-          disabled:
-            "Not yet. Checkout is not enabled on this site, so no orders can be placed and no payments are taken. Ordering will open once retail prices, delivery pricing and store policies are confirmed.",
+          live: "Yes. Add products to your bag, then enter your contact details and delivery address at checkout. Payment is cash on delivery: you pay when your order is delivered.",
+          test: ORDERS_NOT_OPEN,
+          disabled: ORDERS_NOT_OPEN,
         },
       },
     ],
@@ -752,7 +763,10 @@ export const site: Site = {
     subcopy: "Explore the full hair and scalp care collection.",
     cta: { label: "Visit the shop", href: "/shop" },
   },
-  previewNotice:
-    "Design preview: product images show illustrative packaging, and prices are samples for testing — no real orders or payments are taken yet.",
+  previewNotice: {
+    live: "Product images show illustrative packaging. Payment is cash on delivery.",
+    test: PREVIEW_NOTICE,
+    disabled: PREVIEW_NOTICE,
+  },
   social: [],
 };

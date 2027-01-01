@@ -52,17 +52,15 @@ test.describe("homepage questions & answers", () => {
 
   test("ordering answer matches the checkout page's availability", async ({ page }) => {
     await page.goto("/checkout?buy=hair-fall-defense-shampoo&qty=1");
-    const enabled = !(await page.getByTestId("place-test-order").textContent())?.includes("Checkout unavailable");
+    const enabled = !(await page.getByTestId("place-order").textContent())?.includes("Checkout unavailable");
 
     await page.goto("/");
     await page.locator("#questions").getByRole("button", { name: "Can I place an order?" }).click();
     const answer = page.getByRole("region", { name: "Can I place an order?" });
     if (enabled) {
-      await expect(answer).toContainText("Checkout is open in test mode only");
-      await expect(answer).toContainText("no real payment");
+      await expect(answer).toContainText("Payment is cash on delivery");
     } else {
-      await expect(answer).toContainText("Checkout is not enabled on this site");
-      await expect(answer).not.toContainText(/test mode/i);
+      await expect(answer).toContainText("Not yet. Ordering will open, with cash on delivery");
     }
   });
 

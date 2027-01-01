@@ -3,9 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { useCart } from "@/hooks/useCart";
 import { formatMoney } from "@/lib/money";
-import { PENDING_BAG_ORDER_KEY } from "@/components/checkout/CheckoutForm";
 
 type Status = {
   reference: string;
@@ -13,6 +11,9 @@ type Status = {
   paymentMethod: "online" | "cod";
   paymentStatus: string;
   fulfillmentStatus: string;
+  /** null when the items could not be read just now; the order itself stands. */
+  items: { name: string; quantity: number; lineTotalMinor: number }[] | null;
+  subtotalMinor: number;
   totalMinor: number;
   shippingMinor: number | null;
   storeNotified: boolean | null;
@@ -36,7 +37,6 @@ export function OrderResult({
   token: string | null;
   cancelled: boolean;
 }) {
-  const { clearCart } = useCart();
   const [state, setState] = useState<State>(reference && token ? { kind: "loading" } : { kind: "missing" });
 
   const load = useCallback(async () => {
@@ -61,20 +61,6 @@ export function OrderResult({
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void load();
   }, [load]);
-
-  // A bag-sourced online order empties the bag only once it is confirmed paid.
-  const paid = state.kind === "ready" && state.status.paymentStatus === "paid";
-  useEffect(() => {
-    if (!paid || !reference) return;
-    try {
-      if (sessionStorage.getItem(PENDING_BAG_ORDER_KEY) === reference) {
-        sessionStorage.removeItem(PENDING_BAG_ORDER_KEY);
-        clearCart();
-      }
-    } catch {
-      // Storage unavailable: the bag is kept.
-    }
-  }, [paid, reference, clearCart]);
 
   const panel = "flex flex-col gap-4 rounded-card border border-hairline bg-forest-panel p-6 font-sans text-base sm:p-8";
 
@@ -112,13 +98,12 @@ export function OrderResult({
   let heading: string;
   let detail: string;
   if (status.paymentMethod === "cod") {
-    heading = test ? "Test order recorded" : "Order recorded";
+    heading = test ? "Test order saved" : "Thank you. Your order is saved.";
     detail =
-      "Cash on delivery: unpaid and awaiting confirmation." +
       (status.storeNotified
-        ? " The store has received your order details."
-        : " Your order is saved, but the store’s order list has not been updated yet. You don’t need to order again.") +
-      (test ? " This is a test order and will not be delivered." : "");
+        ? "The store has received your order details."
+        : "Your order is saved, but it has not reached the store’s order list yet. It will be sent again automatically, so please don’t order again.") +
+      (test ? " This is a test order: it will not be delivered and nothing is charged." : " Keep your order reference.");
   } else if (status.paymentStatus === "paid") {
     heading = test ? "Test payment confirmed" : "Payment confirmed";
     detail = test ? "PayMongo confirmed the test payment. No real money was charged and nothing will be shipped." : "";
@@ -146,14 +131,37 @@ export function OrderResult({
       </h2>
       {detail ? <p className="leading-relaxed text-sage-muted">{detail}</p> : null}
       <dl className="flex flex-col gap-2">
-        <div className="flex justify-between gap-4">
-          <dt className="text-sage-muted">Reference</dt>
-          <dd className="text-cream">{status.reference}</dd>
-        </div>
-        <div className="flex justify-between gap-4">
-          <dt className="text-sage-muted">{status.shippingMinor === null ? "Total (before delivery)" : "Total"}</dt>
-          <dd className="text-cream">{formatMoney(status.totalMinor)}</dd>
-        </div>
+        <Row label="Order reference" value={status.reference} strong />
+        {status.paymentMethod === "cod" ? (
+          <>
+            <Row label="Payment" value="Cash on delivery" />
+            {status.paymentStatus === "cod_pending" ? <Row label="Payment status" value="Unpaid: pay on delivery" /> : null}
+            {status.fulfillmentStatus === "awaiting_confirmation" ? (
+              <Row label="Order status" value="Awaiting confirmation" />
+            ) : null}
+          </>
+        ) : null}
+      </dl>
+      {status.items?.length ? (
+        <ul aria-label="Ordered items" className="flex flex-col gap-2 border-t border-hairline pt-4">
+          {status.items.map((item) => (
+            <li key={item.name} className="flex justify-between gap-4">
+              <span className="text-cream">
+                {item.quantity} × {item.name}
+              </span>
+              <span className="shrink-0 text-cream tabular-nums">{formatMoney(item.lineTotalMinor)}</span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      <dl className="flex flex-col gap-2 border-t border-hairline pt-4">
+        <Row label="Subtotal" value={formatMoney(status.subtotalMinor)} />
+        <Row label="Delivery" value={status.shippingMinor === null ? "Not confirmed yet" : formatMoney(status.shippingMinor)} />
+        <Row
+          label={status.shippingMinor === null ? "Total (before delivery)" : "Total"}
+          value={formatMoney(status.totalMinor)}
+          strong
+        />
       </dl>
       <div className="flex flex-wrap gap-3">
         {(status.paymentMethod === "online" && status.paymentStatus === "awaiting_payment" && !cancelled) ||
@@ -171,6 +179,15 @@ export function OrderResult({
           Continue shopping
         </Button>
       </div>
+    </div>
+  );
+}
+
+function Row({ label, value, strong }: { label: string; value: string; strong?: boolean }) {
+  return (
+    <div className="flex justify-between gap-4">
+      <dt className="text-sage-muted">{label}</dt>
+      <dd className={`text-right text-cream tabular-nums ${strong ? "font-medium" : ""}`}>{value}</dd>
     </div>
   );
 }

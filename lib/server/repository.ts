@@ -71,6 +71,8 @@ export type SheetJob = {
   items: { handle: string; name: string; quantity: number; unitPriceMinor: number; lineTotalMinor: number }[];
 };
 
+export type OrderItem = { name: string; quantity: number; unitPriceMinor: number; lineTotalMinor: number };
+
 export interface OrderRepository {
   createOrder(order: NewOrder, limits: { rateLimit: number; windowSeconds: number }): Promise<CreateOrderResult>;
   attachSession(orderId: string, sessionId: string): Promise<boolean>;
@@ -87,6 +89,8 @@ export interface OrderRepository {
     paymentId: string | null;
   }): Promise<{ result: MarkPaidResult; orderId: string | null }>;
   orderStatus(reference: string, accessTokenHash: string): Promise<StoredOrder | null>;
+  /** Item snapshots of one order, for its own confirmation page. */
+  orderItems(orderId: string): Promise<OrderItem[]>;
   claimSheetJobs(limit: number): Promise<SheetJob[]>;
   completeSheetJob(jobId: number, range: string): Promise<void>;
   failSheetJob(jobId: number, error: string): Promise<void>;
@@ -131,7 +135,11 @@ export class SupabaseOrderRepository implements OrderRepository {
     private readonly fetchImpl: typeof fetch = fetch,
   ) {}
 
-  private async rpc<T>(fn: string, args: Record<string, unknown>): Promise<T> {
+  private rpc<T>(fn: string, args: Record<string, unknown>): Promise<T> {
+    return this.request<T>(fn, `rpc/${fn}`, { method: "POST", body: JSON.stringify(args) });
+  }
+
+  private async request<T>(label: string, path: string, init: { method: string; body?: string }): Promise<T> {
     const headers: Record<string, string> = {
       apikey: this.config.serviceRoleKey,
       "Content-Type": "application/json",
@@ -144,19 +152,18 @@ export class SupabaseOrderRepository implements OrderRepository {
     }
     let response: Response;
     try {
-      response = await this.fetchImpl(`${this.config.url}/rest/v1/rpc/${fn}`, {
-        method: "POST",
+      response = await this.fetchImpl(`${this.config.url}/rest/v1/${path}`, {
+        ...init,
         headers,
-        body: JSON.stringify(args),
         cache: "no-store",
         signal: AbortSignal.timeout(10_000),
       });
     } catch (error) {
-      throw new RepositoryError(`Order database unreachable (${fn}): ${(error as Error).name}`, null);
+      throw new RepositoryError(`Order database unreachable (${label}): ${(error as Error).name}`, null);
     }
     if (!response.ok) {
       // The body may echo submitted values; only the status is surfaced.
-      throw new RepositoryError(`Order database error (${fn}): HTTP ${response.status}`, response.status);
+      throw new RepositoryError(`Order database error (${label}): HTTP ${response.status}`, response.status);
     }
     const text = await response.text();
     return (text ? JSON.parse(text) : null) as T;
@@ -258,6 +265,21 @@ export class SupabaseOrderRepository implements OrderRepository {
       p_access_token_hash: accessTokenHash,
     });
     return row ? toStoredOrder(row) : null;
+  }
+
+  async orderItems(orderId: string) {
+    const query = new URLSearchParams({
+      order_id: `eq.${orderId}`,
+      select: "product_name,quantity,unit_price_minor,line_total_minor",
+      order: "line_number",
+    });
+    const rows = await this.request<Row[]>("order_items", `order_items?${query}`, { method: "GET" });
+    return (rows ?? []).map((row) => ({
+      name: str(row.product_name),
+      quantity: num(row.quantity),
+      unitPriceMinor: num(row.unit_price_minor),
+      lineTotalMinor: num(row.line_total_minor),
+    }));
   }
 
   async claimSheetJobs(limit: number) {

@@ -12,7 +12,8 @@ export function checkoutDeps(): CheckoutDeps {
   return {
     config,
     repo: config.supabase ? new SupabaseOrderRepository(config.supabase) : null,
-    paymongo: config.paymongo ? new HttpPayMongoClient(config.paymongo) : null,
+    // Not even constructed while online payment is switched off.
+    paymongo: config.onlineEnabled && config.paymongo ? new HttpPayMongoClient(config.paymongo) : null,
     sheets: config.sheets ? new AppsScriptSheetsClient(config.sheets) : null,
     log: (message) => console.warn(message),
   };

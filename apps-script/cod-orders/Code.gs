@@ -14,6 +14,16 @@
  * and signature travel in the body, and the payload is signed exactly as the
  * serialized text that was sent.
  *
+ * Test and real orders never share a tab. The payload's mode and the order ID
+ * prefix must agree, and together they pick the destination:
+ *   mode "test", AD-T-…  →  "Test orders"
+ *   mode "live", AD-L-…  →  "COD Orders" (real orders to deliver)
+ * Any other mode or a mismatched pair is refused. "live" means a real
+ * cash-on-delivery order; this script has nothing to do with online payment.
+ *
+ * A payload of { "action": "info" } (signed) answers with this script's
+ * release number and accepted modes, and writes nothing.
+ *
  * A payload of { "action": "lookup", "orderId": "AD-T-…" } (signed the same
  * way) writes nothing: it reports the rows holding that order ID and a SHA-256
  * digest of each row, so an operator can confirm exactly one row exists and
@@ -22,26 +32,27 @@
  * Script Properties (Project Settings → Script properties):
  *   COD_SIGNING_SECRET  required; the same value as the server's
  *                       COD_SHEET_SIGNING_SECRET (at least 32 characters).
- *   ORDERS_TAB          optional; defaults to "Test orders".
+ *   ORDERS_TAB          optional name for the test tab; defaults to
+ *                       "Test orders". It can never be "COD Orders".
  *
  * The script must be bound to the owner's sheet (Extensions → Apps Script in
  * that sheet). @OnlyCurrentDoc limits it to that one spreadsheet.
- *
- * Only test orders are accepted. Accepting live orders needs a code change
- * here and on the server.
  */
 
 var COD = {
   VERSION: 1,
-  ACCEPTED_MODES: ["test"],
-  DEFAULT_TAB: "Test orders",
+  RELEASE: 2,
+  DEFAULT_TEST_TAB: "Test orders",
+  LIVE_TAB: "COD Orders",
   MAX_BODY_CHARS: 16384,
   MAX_PAYLOAD_CHARS: 12288,
   MAX_AGE_SECONDS: 300,
   MAX_FUTURE_SECONDS: 60,
   LOCK_WAIT_MS: 20000,
   MIN_SECRET_CHARS: 32,
-  COLUMNS: [
+  // Staff-only columns, last on both tabs: never written or overwritten here.
+  STAFF_COLUMNS: ["Staff Status", "Staff Notes"],
+  TEST_COLUMNS: [
     "Order ID",
     "Created At",
     "Mode",
@@ -63,16 +74,29 @@ var COD = {
     "Delivery Fee",
     "Total",
     "Delivery Notes",
-    // Staff-only columns: never written or overwritten by this script.
-    "Staff Status",
-    "Staff Notes",
   ],
-  WRITTEN_COLUMNS: 21,
+  LIVE_COLUMNS: [
+    "Order ID",
+    "Created At",
+    "Customer",
+    "Mobile",
+    "Email",
+    "Complete Address",
+    "Delivery Notes",
+    "Items",
+    "Total Quantity",
+    "Subtotal",
+    "Delivery Fee",
+    "Total Due",
+    "Payment Method",
+    "Payment Status",
+    "Fulfillment Status",
+  ],
 };
 
-// Matches the server's references for test orders: AD-T- plus 8 characters
+// The server's references: AD-T- (test) or AD-L- (live) plus 8 characters
 // from an alphabet without 0/O/1/I.
-var TEST_ORDER_ID = /^AD-T-[A-HJ-NP-Z2-9]{8}$/;
+var ORDER_ID = /^AD-([TL])-[A-HJ-NP-Z2-9]{8}$/;
 var MONEY = /^\d{1,9}\.\d{2}$/;
 
 function doPost(e) {
@@ -105,10 +129,11 @@ function doPost(e) {
     }
 
     var payload = parseJson_(payloadText);
+    if (payload && payload.action === "info") {
+      return reply_({ ok: true, result: "info", release: COD.RELEASE, modes: ["test", "live"] });
+    }
     if (payload && payload.action === "lookup") {
-      if (typeof payload.orderId !== "string" || !TEST_ORDER_ID.test(payload.orderId)) {
-        return reply_({ ok: false, error: "invalid_request" });
-      }
+      if (!modeOfId_(payload.orderId)) return reply_({ ok: false, error: "invalid_request" });
       return reply_(lookup_(payload.orderId));
     }
     var check = validatePayload_(payload);
@@ -123,12 +148,13 @@ function doPost(e) {
   }
 }
 
-/** Run once from the editor to create the tab with its header row. */
+/** Run once from the editor to create both tabs with their header rows. */
 function setupOrdersTab() {
   var lock = LockService.getScriptLock();
   lock.waitLock(COD.LOCK_WAIT_MS);
   try {
-    ordersSheet_();
+    ordersSheet_("test");
+    ordersSheet_("live");
   } finally {
     lock.releaseLock();
   }
@@ -138,7 +164,7 @@ function appendOnce_(payload) {
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(COD.LOCK_WAIT_MS)) return { ok: false, error: "busy" };
   try {
-    var sheet = ordersSheet_();
+    var sheet = ordersSheet_(payload.mode);
     var existing = findOrderRow_(sheet, payload.orderId);
     if (existing) {
       // Already recorded: acknowledge again, change nothing (staff columns
@@ -146,11 +172,12 @@ function appendOnce_(payload) {
       return { ok: true, orderId: payload.orderId, result: "duplicate", row: existing };
     }
     var row = sheet.getLastRow() + 1;
-    var range = sheet.getRange(row, 1, 1, COD.WRITTEN_COLUMNS);
+    var values = payload.mode === "live" ? liveRow_(payload) : testRow_(payload);
+    var range = sheet.getRange(row, 1, 1, values.length);
     // Plain-text format first, so leading zeros survive and nothing is parsed
     // as a number, date or formula.
     range.setNumberFormat("@");
-    range.setValues([buildRow_(payload).map(literal_)]);
+    range.setValues([values.map(literal_)]);
     SpreadsheetApp.flush();
     return { ok: true, orderId: payload.orderId, result: "created", row: row };
   } finally {
@@ -162,18 +189,20 @@ function lookup_(orderId) {
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(COD.LOCK_WAIT_MS)) return { ok: false, error: "busy" };
   try {
-    var sheet = ordersSheet_();
+    var mode = modeOfId_(orderId);
+    var sheet = ordersSheet_(mode);
+    var written = columns_(mode).length;
     var last = sheet.getLastRow();
     var matches =
       last < 2
         ? []
         : sheet.getRange(2, 1, last - 1, 1).createTextFinder(orderId).matchCase(true).matchEntireCell(true).findAll();
     var rows = matches.map(function (m) {
-      var values = sheet.getRange(m.getRow(), 1, 1, COD.COLUMNS.length).getDisplayValues()[0];
+      var values = sheet.getRange(m.getRow(), 1, 1, written + COD.STAFF_COLUMNS.length).getDisplayValues()[0];
       return {
         row: m.getRow(),
         digest: sha256Hex_(JSON.stringify(values)),
-        staffFilled: values.slice(COD.WRITTEN_COLUMNS).some(function (v) {
+        staffFilled: values.slice(written).some(function (v) {
           return v !== "";
         }),
       };
@@ -184,18 +213,44 @@ function lookup_(orderId) {
   }
 }
 
-function ordersSheet_() {
+/** "test" or "live" from a well-formed order ID, otherwise null. */
+function modeOfId_(orderId) {
+  var match = typeof orderId === "string" ? ORDER_ID.exec(orderId) : null;
+  return match ? (match[1] === "L" ? "live" : "test") : null;
+}
+
+/** The columns this script writes, without the staff columns. */
+function columns_(mode) {
+  return mode === "live" ? COD.LIVE_COLUMNS : COD.TEST_COLUMNS;
+}
+
+function tabName_(mode) {
+  if (mode === "live") return COD.LIVE_TAB;
+  var name = PropertiesService.getScriptProperties().getProperty("ORDERS_TAB") || COD.DEFAULT_TEST_TAB;
+  // Sheet names ignore case; test orders must never reach the live tab.
+  if (name.trim().toLowerCase() === COD.LIVE_TAB.toLowerCase()) throw new Error("ORDERS_TAB names the live tab");
+  return name;
+}
+
+function ordersSheet_(mode) {
   var spreadsheet = SpreadsheetApp.getActiveSpreadsheet();
   if (!spreadsheet) throw new Error("Not bound: create this script from the sheet (Extensions → Apps Script)");
-  var name = PropertiesService.getScriptProperties().getProperty("ORDERS_TAB") || COD.DEFAULT_TAB;
+  var name = tabName_(mode);
+  var written = columns_(mode);
   var sheet = spreadsheet.getSheetByName(name);
   if (!sheet) sheet = spreadsheet.insertSheet(name);
   if (sheet.getLastRow() === 0) {
-    var header = sheet.getRange(1, 1, 1, COD.COLUMNS.length);
+    var columns = written.concat(COD.STAFF_COLUMNS);
+    var header = sheet.getRange(1, 1, 1, columns.length);
     header.setNumberFormat("@");
-    header.setValues([COD.COLUMNS]);
+    header.setValues([columns]);
     header.setFontWeight("bold");
     sheet.setFrozenRows(1);
+  } else if (mode === "live") {
+    // Columns that were moved or renamed would put an address under the wrong
+    // heading. Refuse instead: the order stays queued on the server.
+    var found = sheet.getRange(1, 1, 1, written.length).getDisplayValues()[0];
+    if (found.join("|") !== written.join("|")) throw new Error("COD Orders header row changed");
   }
   return sheet;
 }
@@ -212,19 +267,45 @@ function findOrderRow_(sheet, orderId) {
   return match ? match.getRow() : null;
 }
 
-function buildRow_(p) {
-  var items = p.items
+function itemsText_(p) {
+  return p.items
     .map(function (i) {
       return i.quantity + " × " + i.name + " @ " + i.unitPrice;
     })
     .join("; ");
+}
+
+/** One row of "COD Orders": what staff need to confirm and deliver an order. */
+function liveRow_(p) {
+  var a = p.address;
+  return [
+    p.orderId,
+    // Store time, so staff don't have to convert from UTC.
+    Utilities.formatDate(new Date(p.createdAt), "Asia/Manila", "yyyy-MM-dd HH:mm"),
+    p.customer.name,
+    p.customer.mobile,
+    p.customer.email,
+    [a.street, /^(brgy|barangay)\b/i.test(a.barangay) ? a.barangay : "Brgy. " + a.barangay, a.city, a.province, a.postalCode].filter(Boolean).join(", "),
+    a.notes,
+    itemsText_(p),
+    String(p.totalQuantity),
+    p.subtotal,
+    p.deliveryFee,
+    p.total,
+    "Cash on delivery",
+    "Unpaid",
+    "Awaiting confirmation",
+  ];
+}
+
+function testRow_(p) {
   var deliveryKnown = p.deliveryFee !== null;
   return [
     p.orderId,
     p.createdAt,
-    p.mode === "test" ? "TEST" : "LIVE",
+    "TEST",
     p.orderStatus,
-    p.paymentMethod === "cod" ? "Cash on delivery" : p.paymentMethod,
+    "Cash on delivery",
     p.paymentStatus,
     p.customer.name,
     p.customer.mobile,
@@ -234,7 +315,7 @@ function buildRow_(p) {
     p.address.city,
     p.address.province,
     p.address.postalCode,
-    items,
+    itemsText_(p),
     String(p.totalQuantity),
     p.currency,
     p.subtotal,
@@ -257,13 +338,20 @@ function literal_(value) {
 function validatePayload_(p) {
   var invalid = { ok: false, error: "invalid_request" };
   if (!p || typeof p !== "object") return invalid;
-  if (COD.ACCEPTED_MODES.indexOf(p.mode) === -1) return { ok: false, error: "mode_not_allowed" };
-  if (typeof p.orderId !== "string" || !TEST_ORDER_ID.test(p.orderId)) {
-    return /^AD-L-/.test(String(p.orderId)) ? { ok: false, error: "mode_not_allowed" } : invalid;
-  }
+  if (p.mode !== "test" && p.mode !== "live") return { ok: false, error: "mode_not_allowed" };
+  var idMode = modeOfId_(p.orderId);
+  if (!idMode) return invalid;
+  if (idMode !== p.mode) return { ok: false, error: "mode_not_allowed" };
   if (!text_(p.createdAt, 40) || isNaN(Date.parse(p.createdAt))) return invalid;
   if (!text_(p.orderStatus, 40) || !text_(p.paymentStatus, 40)) return invalid;
   if (p.paymentMethod !== "cod" || p.currency !== "PHP") return invalid;
+
+  // A real order reaches the sheet only as a new, unpaid COD order with a
+  // known delivery fee.
+  if (p.mode === "live") {
+    if (p.paymentStatus !== "cod_pending" || p.orderStatus !== "awaiting_confirmation") return invalid;
+    if (p.deliveryFee === null) return invalid;
+  }
 
   var c = p.customer;
   if (!c || !text_(c.name, 100) || !text_(c.email, 254)) return invalid;

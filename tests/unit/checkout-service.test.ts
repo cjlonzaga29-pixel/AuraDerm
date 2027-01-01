@@ -10,6 +10,10 @@ import {
 import { resolveCheckoutConfig } from "@/lib/server/config";
 import { PayMongoError, signPayload, type CheckoutSession, type PayMongoClient } from "@/lib/server/paymongo";
 import { SheetsError, type CodSheetPayload, type SheetsClient } from "@/lib/server/sheets";
+import { site } from "@/content/site";
+import type { LaunchTerms } from "@/content/launch";
+import { getShopProducts, toShopProduct } from "@/lib/catalog";
+import { countsTowardSold } from "@/lib/checkout/sold";
 import { MemoryOrderRepository } from "../support/memory-repo";
 
 // Mocked adapter tests: an in-memory repository, a fake PayMongo and a fake
@@ -96,12 +100,18 @@ beforeEach(() => {
   paymongo = new FakePayMongo();
   sheets = new FakeSheets();
   logs.length = 0;
-  deps = { config: resolveCheckoutConfig(ENV), repo, paymongo, sheets, log: (m) => logs.push(m) };
+  // Online payment is switched off in the real configuration; it is turned on
+  // here only so the retained PayMongo code keeps its coverage.
+  deps = { config: { ...resolveCheckoutConfig(ENV), onlineEnabled: true }, repo, paymongo, sheets, log: (m) => logs.push(m) };
 });
 
+// Test orders have no delivery price, so the expected total is the subtotal
+// unless a test says otherwise.
 const order = (overrides: Record<string, unknown> = {}) => ({
   idempotencyKey: "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0",
+  mode: "test",
   acknowledgeTestMode: true,
+  expectedTotalMinor: overrides.expectedSubtotalMinor ?? 259800,
   paymentMethod: "cod",
   lines: [{ handle: "hair-fall-defense-shampoo", quantity: 2 }],
   expectedSubtotalMinor: 259800,
@@ -188,10 +198,21 @@ describe("order creation", () => {
   });
 
   it("never reports success when the order write fails", async () => {
-    repo.failNextCreate = true;
+    repo.failCreates = 2;
     const result = await createOrder(order(), ctx, deps);
     expect(result.status).toBe(503);
-    expect(result.body).toMatchObject({ ok: false, error: "order_not_recorded" });
+    expect(result.body).toMatchObject({ ok: false, error: "order_not_confirmed" });
+    expect(result.body.message).not.toMatch(/nothing was placed/i);
+    expect(repo.orders).toHaveLength(0);
+  });
+
+  it("recovers the saved order when the database response is lost, without a second one", async () => {
+    repo.loseNextResponse = true;
+    const result = await createOrder(order(), ctx, deps);
+    expect(result.body.ok).toBe(true);
+    expect(repo.orders).toHaveLength(1);
+    expect(repo.jobs).toHaveLength(1);
+    expect(repo.orders[0].reference).toBe(result.body.reference);
   });
 
   it("online: persists the order before creating the session, then attaches the session", async () => {
@@ -231,9 +252,12 @@ describe("order creation", () => {
     expect(repo.orders[0]).toMatchObject({ paymentStatus: "awaiting_payment", providerSessionId: "cs_3" });
   });
 
-  it("online is refused when PayMongo is not configured; COD still works", async () => {
-    const noPay = { ...deps, config: resolveCheckoutConfig({ ...ENV, PAYMONGO_SECRET_KEY: "" }), paymongo: null };
+  it("online is refused by the real configuration even with PayMongo keys set; COD still works", async () => {
+    const noPay = { ...deps, config: resolveCheckoutConfig(ENV) };
+    expect(noPay.config.onlineEnabled).toBe(false);
     expect((await createOrder(order({ paymentMethod: "online" }), ctx, noPay)).status).toBe(503);
+    expect(paymongo.creates).toBe(0);
+    expect(repo.orders).toHaveLength(0);
     expect((await createOrder(order(), ctx, noPay)).status).toBe(201);
   });
 });
@@ -374,5 +398,108 @@ describe("COD → Google Sheets outbox", () => {
     await createOrder(order(), ctx, noSheet);
     expect(await processSheetOutbox(noSheet)).toMatchObject({ skipped: "sheet_not_configured" });
     expect(repo.jobs[0].status).toBe("pending");
+  });
+});
+
+describe("live cash on delivery", () => {
+  // Made-up launch values: they prove the mechanism and are not store terms.
+  const TERMS: LaunchTerms = {
+    delivery: {
+      zones: [
+        { name: "Zone A", provinces: ["Metro Manila", "Cavite"], feeMinor: 9900 },
+        { name: "Zone B", provinces: ["Cebu"], feeMinor: 18000 },
+      ],
+    },
+    deliveryTerms: ["Example delivery terms."],
+    returnsTerms: ["Example returns terms."],
+    contact: { label: "store@example.invalid", href: "mailto:store@example.invalid" },
+  };
+  const LIVE_ENV = { ...ENV, CHECKOUT_MODE: "live" };
+  const priced = site.products.map((p) => toShopProduct({ ...p, priceMinor: 50000, currency: "PHP" }));
+  const live = (terms = TERMS, products = priced): CheckoutDeps => ({
+    ...deps,
+    config: resolveCheckoutConfig(LIVE_ENV, terms, products),
+    products,
+  });
+  const liveOrder = (overrides: Record<string, unknown> = {}) =>
+    order({ mode: "live", acknowledgeTestMode: undefined, expectedSubtotalMinor: 100000, expectedTotalMinor: 109900, ...overrides });
+
+  it("stays closed until every launch value, the database and the sheet are in place", async () => {
+    // As committed: nothing is confirmed.
+    const today = resolveCheckoutConfig(LIVE_ENV);
+    expect(today.mode).toBe("disabled");
+    expect((await createOrder(liveOrder(), ctx, { ...deps, config: today })).status).toBe(503);
+
+    for (const key of ["delivery", "deliveryTerms", "returnsTerms", "contact"] as const) {
+      expect(resolveCheckoutConfig(LIVE_ENV, { ...TERMS, [key]: null }, priced).mode, key).toBe("disabled");
+    }
+    expect(resolveCheckoutConfig(LIVE_ENV, TERMS, getShopProducts()).mode).toBe("disabled");
+    expect(resolveCheckoutConfig(LIVE_ENV, TERMS, [...priced.slice(1), getShopProducts()[0]]).mode).toBe("disabled");
+    expect(resolveCheckoutConfig({ ...LIVE_ENV, COD_SHEET_SIGNING_SECRET: "" }, TERMS, priced).mode).toBe("disabled");
+    expect(resolveCheckoutConfig({ ...LIVE_ENV, SUPABASE_URL: "" }, TERMS, priced).mode).toBe("disabled");
+    expect(resolveCheckoutConfig(LIVE_ENV, TERMS, priced).mode).toBe("live");
+    // Launch values alone never open real ordering.
+    expect(resolveCheckoutConfig(ENV, TERMS, priced).mode).toBe("test");
+    expect(repo.orders).toHaveLength(0);
+  });
+
+  it("records an unpaid order awaiting confirmation with the confirmed fee and total", async () => {
+    const result = await createOrder(liveOrder(), ctx, live());
+    expect(result.status).toBe(201);
+    const stored = repo.byReference(String(result.body.reference))!;
+    expect(stored.reference).toMatch(/^AD-L-[A-Z0-9]{8}$/);
+    expect(stored).toMatchObject({
+      mode: "live", paymentMethod: "cod", paymentStatus: "cod_pending", fulfillmentStatus: "awaiting_confirmation",
+      subtotalMinor: 100000, shippingMinor: 9900, totalMinor: 109900, paidAt: null,
+    });
+    expect(stored.input.usesSamplePrices).toBe(false);
+    expect(countsTowardSold(stored)).toBe(false);
+
+    await processSheetOutbox(live());
+    expect(sheets.rows[0]).toMatchObject({ mode: "live", subtotal: "1000.00", deliveryFee: "99.00", total: "1099.00" });
+    const status = await getOrderStatus({ reference: stored.reference, token: String(result.body.token) }, live());
+    expect(status.body).toMatchObject({
+      mode: "live", storeNotified: true, totalMinor: 109900,
+      items: [{ name: expect.stringContaining("Shampoo"), quantity: 2, unitPriceMinor: 50000, lineTotalMinor: 100000 }],
+    });
+    expect(JSON.stringify(status.body)).not.toMatch(/Maria|0917|example\.com|San Isidro|HYPERLINK/);
+  });
+
+  it("prices delivery by province and refuses an unserved one or a stale total", async () => {
+    const quote = (province?: string) => quoteOrder({ lines: [{ handle: "hair-fall-defense-shampoo", quantity: 2 }], province }, live()).body;
+    expect(quote()).toMatchObject({ delivery: "needs_province", shippingMinor: null });
+    expect(quote("NCR")).toMatchObject({ delivery: "priced", shippingMinor: 9900, totalMinor: 109900 });
+    expect(quote(" cebu ")).toMatchObject({ shippingMinor: 18000, totalMinor: 118000 });
+    expect(quote("Batanes")).toMatchObject({ delivery: "not_served", shippingMinor: null });
+
+    const to = (province: string) => ({ customer: { ...CUSTOMER, address: { ...CUSTOMER.address, province } } });
+    expect((await createOrder(liveOrder(to("Batanes")), ctx, live())).body).toMatchObject({ fieldErrors: { province: expect.any(String) } });
+    expect((await createOrder(liveOrder(to("Cebu")), ctx, live())).body).toMatchObject({ error: "price_changed", totalMinor: 118000 });
+    expect((await createOrder(liveOrder({ expectedTotalMinor: undefined }), ctx, live())).status).toBe(409);
+    expect(repo.orders).toHaveLength(0);
+  });
+
+  it("never creates a PayMongo session, even if online payment were switched on", async () => {
+    const forced = live();
+    forced.config = { ...forced.config, onlineEnabled: true };
+    expect((await createOrder(liveOrder({ paymentMethod: "online" }), ctx, forced)).body.error).toBe("online_unavailable");
+    expect(paymongo.creates).toBe(0);
+    // A live PayMongo key is still refused outright.
+    expect(resolveCheckoutConfig({ ...LIVE_ENV, PAYMONGO_SECRET_KEY: "sk_live_x" }, TERMS, priced).paymongo).toBeNull();
+  });
+
+  it("a test page cannot place a real order, or a real page a test order", async () => {
+    expect((await createOrder(order(), ctx, live())).body.error).toBe("checkout_mode_mismatch");
+    expect((await createOrder(liveOrder(), ctx, deps)).body.error).toBe("checkout_mode_mismatch");
+    expect(repo.orders).toHaveLength(0);
+  });
+
+  it("a double submission is one order and one sheet row", async () => {
+    const [a, b] = await Promise.all([createOrder(liveOrder(), ctx, live()), createOrder(liveOrder(), ctx, live())]);
+    expect(a.body.reference).toBe(b.body.reference);
+    await processSheetOutbox(live());
+    await processSheetOutbox(live());
+    expect(repo.orders).toHaveLength(1);
+    expect(sheets.rows).toHaveLength(1);
   });
 });

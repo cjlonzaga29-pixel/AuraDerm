@@ -27,6 +27,8 @@ export interface CartContextValue {
   removeItem: (productId: string) => void;
   updateQuantity: (productId: string, quantity: number) => void;
   clearCart: () => void;
+  /** Takes an accepted order's quantities out of the bag; anything added since stays. */
+  removePurchased: (lines: { handle: string; quantity: number }[]) => void;
   openCart: () => void;
   closeCart: () => void;
   toggleCart: () => void;
@@ -141,6 +143,14 @@ export function CartProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const clearCart = useCallback(() => updateCart(() => []), []);
+  const removePurchased = useCallback((lines: { handle: string; quantity: number }[]) => {
+    const bought = new Map(lines.map((line) => [line.handle, line.quantity]));
+    updateCart((prev) =>
+      prev
+        .map((item) => ({ ...item, quantity: item.quantity - (bought.get(item.handle) ?? 0) }))
+        .filter((item) => item.quantity > 0),
+    );
+  }, []);
   const openCart = useCallback(() => setIsOpen(true), []);
   const closeCart = useCallback(() => setIsOpen(false), []);
   const toggleCart = useCallback(() => setIsOpen((prev) => !prev), []);
@@ -166,6 +176,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
       removeItem,
       updateQuantity,
       clearCart,
+      removePurchased,
       openCart,
       closeCart,
       toggleCart,
@@ -179,6 +190,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
       removeItem,
       updateQuantity,
       clearCart,
+      removePurchased,
       openCart,
       closeCart,
       toggleCart,

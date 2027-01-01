@@ -7,7 +7,7 @@ import { Eyebrow } from "@/components/ui/Eyebrow";
 // Shared frame for /privacy and /terms: page header, a draft notice while
 // business details are outstanding, then prose sections at a readable measure.
 
-export const LEGAL_UPDATED = { iso: "2026-10-21", label: "21 October 2026" };
+export const LEGAL_UPDATED = { iso: "2027-01-01", label: "1 January 2027" };
 
 export function LegalPage({
   title,
@@ -17,7 +17,8 @@ export function LegalPage({
 }: {
   title: string;
   intro: ReactNode;
-  draftNotice: ReactNode;
+  /** Shown while ordering is closed; omitted once real orders are open. */
+  draftNotice?: ReactNode;
   children: ReactNode;
 }) {
   return (
@@ -34,12 +35,14 @@ export function LegalPage({
               <p className="font-sans text-sm text-sage-muted">
                 Last updated <time dateTime={LEGAL_UPDATED.iso}>{LEGAL_UPDATED.label}</time>
               </p>
-              <div
-                role="note"
-                className="rounded-card border border-gold/40 bg-forest-panel p-5 font-sans text-sm leading-relaxed text-cream"
-              >
-                {draftNotice}
-              </div>
+              {draftNotice ? (
+                <div
+                  role="note"
+                  className="rounded-card border border-gold/40 bg-forest-panel p-5 font-sans text-sm leading-relaxed text-cream"
+                >
+                  {draftNotice}
+                </div>
+              ) : null}
               <div className="font-sans text-base leading-relaxed text-cream">{intro}</div>
             </header>
             {children}

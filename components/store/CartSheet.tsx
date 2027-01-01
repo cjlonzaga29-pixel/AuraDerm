@@ -123,11 +123,11 @@ export function CartSheet() {
                     // close, so the form keeps what was typed. Buy now still
                     // navigates to the bag checkout.
                     const { pathname, search } = window.location;
-                    if (pathname === "/checkout" && !new URLSearchParams(search).has("buy")) event.preventDefault();
+                    if (pathname.startsWith("/checkout") && pathname !== "/checkout/result" && !new URLSearchParams(search).has("buy")) event.preventDefault();
                   },
                 }}
               >
-                Go to test checkout
+                Go to checkout
               </Button>
             </SheetFooter>
           </>

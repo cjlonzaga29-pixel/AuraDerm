@@ -2,7 +2,7 @@ import { after } from "next/server";
 import { createOrder, processSheetOutbox } from "@/lib/server/checkout";
 import { checkoutDeps, clientIp, readJson } from "@/lib/server/deps";
 
-// Creates a test order. The order is written durably first; a COD order's
+// Creates an order: real or test, as configured (lib/server/config.ts). The order is written durably first; a COD order's
 // sheet row is synced after the response from the durable outbox (failures
 // stay queued for the retry endpoint).
 export async function POST(request: Request) {

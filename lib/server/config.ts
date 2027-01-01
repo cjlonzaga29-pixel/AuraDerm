@@ -1,13 +1,24 @@
 import "server-only";
+import { launchTerms, type LaunchTerms } from "@/content/launch";
+import { getShopProducts, type ShopProduct } from "@/lib/catalog";
+import { feeDependsOnProvince, type DeliveryRule } from "@/lib/checkout/delivery";
+import { launchBlockers } from "@/lib/checkout/launch";
 
 // Server-side checkout configuration, read from environment variables only.
 // Nothing here is exposed to the browser: none of these names use the
 // NEXT_PUBLIC_ prefix, and callers only ever pass the derived *status* (never
 // a key) to client components.
 //
-// Checkout is off unless CHECKOUT_MODE=test. Live mode is not implemented in
-// this build: CHECKOUT_MODE=live is reported as unavailable, PayMongo keys must
-// be sk_test_ keys, and there is no fallback to any other key.
+// Checkout is off unless CHECKOUT_MODE is set. "test" opens only the separate
+// test path (/checkout/test). "live" opens real cash on delivery at /checkout,
+// but only when every owner-confirmed launch value exists and both the database
+// and the order sheet are configured; otherwise checkout stays closed (it never
+// falls back to test). "live" is about cash on delivery only: online payment is
+// switched off in code (ONLINE_PAYMENT_ENABLED) in every mode, PayMongo keys
+// must still be sk_test_ keys, and there is no fallback to any other key.
+
+/** Owner decision (P4-P37): cash on delivery only until online payment is available. */
+export const ONLINE_PAYMENT_ENABLED: boolean = false;
 
 export const AURADERM_SUPABASE_REF = "brrydhnpwkfejehksdkn";
 const AURADERM_SUPABASE_HOST = `${AURADERM_SUPABASE_REF}.supabase.co`;
@@ -20,15 +31,17 @@ export type PayMongoConfig = { secretKey: string; webhookSecret: string | null; 
 export type SheetsConfig = { endpoint: string; signingSecret: string };
 
 export type CheckoutConfig = {
-  /** "test" only when explicitly enabled and the order store is reachable. */
-  mode: "test" | "disabled";
+  /** "live": real COD orders; "test": test orders only; otherwise closed. */
+  mode: "live" | "test" | "disabled";
+  /** Always false today; no PayMongo session can be created while it is. */
+  onlineEnabled: boolean;
   /** Human-readable reasons checkout (or a payment method) is unavailable. */
   issues: string[];
   supabase: SupabaseConfig | null;
   paymongo: PayMongoConfig | null;
   sheets: SheetsConfig | null;
-  /** Delivery pricing rule; none is configured yet, so this is always null. */
-  shippingMinor: number | null;
+  /** Owner-confirmed delivery pricing; null until it is confirmed. */
+  delivery: DeliveryRule | null;
   siteUrl: string | null;
   cronSecret: string | null;
 };
@@ -122,7 +135,11 @@ export function readSheetsConfig(env: Env, issues: string[]): SheetsConfig | nul
   return { endpoint: parsed.toString(), signingSecret };
 }
 
-export function resolveCheckoutConfig(env: Env = process.env): CheckoutConfig {
+export function resolveCheckoutConfig(
+  env: Env = process.env,
+  terms: LaunchTerms = launchTerms,
+  products: ShopProduct[] = getShopProducts(),
+): CheckoutConfig {
   const issues: string[] = [];
   const requested = env.CHECKOUT_MODE?.trim().toLowerCase();
 
@@ -134,50 +151,49 @@ export function resolveCheckoutConfig(env: Env = process.env): CheckoutConfig {
   if (requested === "test") {
     if (supabase) mode = "test";
   } else if (requested === "live") {
-    issues.unshift("Live checkout is not enabled: retail prices, delivery pricing and store policies are not confirmed.");
+    const blockers = launchBlockers(terms, products);
+    if (blockers.length === 0 && supabase && sheets) mode = "live";
+    else issues.unshift(...blockers);
   } else {
-    issues.unshift("Test checkout is not enabled (CHECKOUT_MODE).");
+    issues.unshift("Checkout is not enabled (CHECKOUT_MODE).");
   }
 
   const siteUrl = env.SITE_URL?.trim().replace(/\/+$/, "") || null;
 
   return {
     mode,
+    onlineEnabled: ONLINE_PAYMENT_ENABLED,
     issues,
     supabase,
     paymongo,
     sheets,
-    shippingMinor: null,
+    delivery: terms.delivery,
     siteUrl,
     cronSecret: env.CRON_SECRET?.trim() || null,
   };
 }
 
-/** What the checkout page may show the browser: availability, never keys. */
+/** What a checkout page may show the browser: availability, never keys. */
 export type PublicCheckoutStatus = {
-  mode: "test" | "disabled";
-  onlineAvailable: boolean;
-  codAvailable: boolean;
-  shippingConfigured: boolean;
-  issues: string[];
+  /** "live" is /checkout (real orders); "test" is /checkout/test. */
+  channel: "live" | "test";
+  /** Whether this page can accept an order of its own kind right now. */
+  open: boolean;
+  /** /checkout only: real ordering is closed but the test path is available. */
+  testPathAvailable: boolean;
+  deliveryConfigured: boolean;
+  /** The fee is known only once the customer gives a province. */
+  deliveryByProvince: boolean;
 };
 
-// Configuration details (variable names, hosts) stay in server logs and the
-// setup guide; the browser only gets plain statements.
-export function publicCheckoutStatus(config: CheckoutConfig): PublicCheckoutStatus {
-  const enabled = config.mode === "test";
-  const onlineAvailable = enabled && config.paymongo !== null;
-  const issues: string[] = [];
-  if (!enabled) issues.push("Checkout is not enabled on this site yet, so orders cannot be placed.");
-  else if (!onlineAvailable) issues.push("Online payment is not available in test mode right now.");
-  if (config.shippingMinor === null) {
-    issues.push("Delivery pricing is not configured, so real orders cannot be placed.");
-  }
+// Configuration details (variable names, hosts, blockers) stay on the server
+// and in the setup guide; the browser only gets plain flags.
+export function publicCheckoutStatus(config: CheckoutConfig, channel: "live" | "test"): PublicCheckoutStatus {
   return {
-    mode: config.mode,
-    onlineAvailable,
-    codAvailable: enabled,
-    shippingConfigured: config.shippingMinor !== null,
-    issues,
+    channel,
+    open: config.mode === channel,
+    testPathAvailable: channel === "live" && config.mode === "test",
+    deliveryConfigured: config.delivery !== null,
+    deliveryByProvince: feeDependsOnProvince(config.delivery),
   };
 }
