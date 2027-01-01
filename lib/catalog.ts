@@ -19,7 +19,7 @@ export type ProductCategory = "Shampoo" | "Conditioner" | "Scalp serum";
 
 export type PriceState =
   | { kind: "confirmed"; priceMinor: number }
-  /** Owner-authorized testing price, always shown labelled "Sample price". */
+  /** Owner-authorized testing price, never accepted for a real order. */
   | { kind: "sample"; priceMinor: number }
   | { kind: "unavailable" };
 
@@ -67,7 +67,7 @@ const isPositiveMinor = (value: number | null | undefined): value is number =>
   typeof value === "number" && Number.isInteger(value) && value > 0;
 
 // Bridges the two content sources: content/site.ts is the marketing source of
-// truth (order, names, sizes, retail prices — all null today — and sample
+// truth (order, names, sizes, retail prices and sample
 // prices) and content/products.ts holds the label-guide copy. A confirmed
 // retail price wins; otherwise a valid PHP sample price makes the product
 // testable in the bag. A missing price stays missing rather than becoming zero.

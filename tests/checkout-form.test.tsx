@@ -9,12 +9,12 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 const CLOSED: PublicCheckoutStatus = {
   channel: "live",
   open: false,
+  preview: false,
   testPathAvailable: false,
-  deliveryConfigured: false,
-  deliveryByProvince: false,
 };
 const TEST: PublicCheckoutStatus = { ...CLOSED, channel: "test", open: true };
-const LIVE: PublicCheckoutStatus = { ...CLOSED, open: true, deliveryConfigured: true };
+const LIVE: PublicCheckoutStatus = { ...CLOSED, open: true };
+const PREVIEW: PublicCheckoutStatus = { ...LIVE, preview: true };
 
 // Buy now renders the form on the server (the bag is not needed for it).
 const render = (status: PublicCheckoutStatus) =>
@@ -26,7 +26,7 @@ const render = (status: PublicCheckoutStatus) =>
 
 describe("CheckoutForm states", () => {
   it("every state offers cash on delivery only, with no method to choose", () => {
-    for (const status of [CLOSED, TEST, LIVE]) {
+    for (const status of [CLOSED, TEST, LIVE, PREVIEW]) {
       const html = render(status);
       expect(html).toContain("Cash on delivery");
       expect(html).toContain("Pay when your order is delivered.");
@@ -39,7 +39,7 @@ describe("CheckoutForm states", () => {
     const html = render(CLOSED);
     expect(html.indexOf("Ordering is not open yet")).toBeLessThan(html.indexOf("<form"));
     expect(html).toContain("nothing you enter is sent or saved");
-    expect(html).toContain("The delivery fee is not confirmed yet");
+    expect(html).not.toMatch(/delivery fee/i);
     expect(html).not.toContain("/checkout/test");
     // Fields are live for preview: the fieldset is only disabled while submitting.
     expect(html).not.toMatch(/<fieldset[^>]*disabled/);
@@ -69,5 +69,13 @@ describe("CheckoutForm states", () => {
     expect(html).not.toMatch(/\btest\b|sample|preview|not open/i);
     expect(html).not.toContain('id="checkout-ack"');
     expect(html).not.toContain('id="checkout-status"');
+  });
+
+  it("owner preview: the real form, with a banner saying how to mark the order", () => {
+    const html = render(PREVIEW);
+    expect(html).toContain("Owner preview: closed to the public");
+    expect(html).toContain("Start the full name with TEST");
+    expect(html).toContain("Place COD order");
+    expect(html).not.toContain('id="checkout-ack"');
   });
 });

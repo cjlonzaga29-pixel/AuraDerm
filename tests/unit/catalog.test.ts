@@ -15,7 +15,7 @@ const HANDLES = [
   "hair-fall-defense-scalp-vitamin-serum",
 ];
 
-const SAMPLE_PRICE_MINOR = 129900;
+const COD_PRICE_MINOR = 129900;
 
 describe("shop catalog adapter", () => {
   it("lists the four hair-care products, in display order, each with label details", () => {
@@ -41,22 +41,22 @@ describe("shop catalog adapter", () => {
     }
   });
 
-  it("keeps retail prices and sizes unconfirmed; each product carries the PHP 1,299 sample price", () => {
+  it("sells each product at the owner-confirmed PHP 1,299; sizes stay unconfirmed", () => {
     for (const entry of site.products) {
-      expect(entry.priceMinor).toBeNull();
-      expect(entry.currency).toBeNull();
-      expect(entry.samplePrice).toEqual({ priceMinor: SAMPLE_PRICE_MINOR, currency: "PHP" });
+      expect(entry.priceMinor).toBe(COD_PRICE_MINOR);
+      expect(entry.currency).toBe("PHP");
+      expect(entry.samplePrice).toBeNull();
     }
     for (const product of getShopProducts()) {
-      expect(product.price).toEqual({ kind: "sample", priceMinor: SAMPLE_PRICE_MINOR });
-      expect(product.cartProduct?.priceMinor).toBe(SAMPLE_PRICE_MINOR);
-      expect(product.cartProduct?.priceKind).toBe("sample");
+      expect(product.price).toEqual({ kind: "confirmed", priceMinor: COD_PRICE_MINOR });
+      expect(product.cartProduct?.priceMinor).toBe(COD_PRICE_MINOR);
+      expect(product.cartProduct?.priceKind).toBe("confirmed");
       expect(product.size).toBeNull();
     }
   });
 
   it("keeps a product unpurchasable with neither a confirmed nor a sample price", () => {
-    const product = toShopProduct({ ...site.products[0], samplePrice: null });
+    const product = toShopProduct({ ...site.products[0], priceMinor: null, samplePrice: null });
     expect(product.price).toEqual({ kind: "unavailable" });
     expect(product.cartProduct).toBeNull();
   });
@@ -64,6 +64,7 @@ describe("shop catalog adapter", () => {
   it("never turns a zero sample price into a purchasable product", () => {
     const product = toShopProduct({
       ...site.products[0],
+      priceMinor: null,
       samplePrice: { priceMinor: 0, currency: "PHP" },
     });
     expect(product.price).toEqual({ kind: "unavailable" });
@@ -102,7 +103,7 @@ describe("shop catalog adapter", () => {
   });
 
   it("prefers a confirmed retail price over the sample price", () => {
-    const entry = { ...site.products[0], priceMinor: 120000, currency: "PHP" as const };
+    const entry = { ...site.products[0], priceMinor: 120000, samplePrice: { priceMinor: 129900, currency: "PHP" as const } };
     const product = toShopProduct(entry);
     expect(product.price).toEqual({ kind: "confirmed", priceMinor: 120000 });
     expect(product.cartProduct?.priceMinor).toBe(120000);
@@ -232,7 +233,7 @@ describe("shop catalog adapter", () => {
     }
   });
 
-  it("sample-price totals stay integer: 2 × ₱1,299 then one more product", () => {
+  it("totals stay integer: 2 × ₱1,299 then one more product", () => {
     const [a, b] = getShopProducts();
     const two = multiplyMoney(a.cartProduct!.priceMinor, 2);
     expect(two).toBe(259800);

@@ -23,8 +23,8 @@ agree, and together they pick the destination; anything else is refused.
 | `test` | `AD-T-…` | `Test orders` (or the `ORDERS_TAB` property) |
 | `live` | `AD-L-…` | `COD Orders` (fixed name) |
 
-The script accepts live orders, but the server sends one only when real
-ordering is open (see `docs/checkout-setup.md`).
+The script accepts live orders, but the server creates one only for visitors the
+launch gate lets in (see `docs/checkout-setup.md`).
 
 ## 1. The sheet
 
@@ -137,6 +137,7 @@ failure is always safe.
 Order ID, Created At (Manila time), Customer, Mobile, Email, Complete Address,
 Delivery Notes, Items, Total Quantity, Subtotal, Delivery Fee, Total Due,
 Payment Method, Payment Status, Fulfillment Status, Staff Status, Staff Notes.
+Delivery Fee is `0.00`, because delivery is included in the prices.
 
 A new row says `Unpaid` and `Awaiting confirmation`. Staff may edit any cell
 after that: a retry never rewrites a row. Add extra columns to the right of
@@ -167,8 +168,8 @@ database.
 | P | Total Quantity | |
 | Q | Currency | `PHP`. |
 | R | Subtotal | Server-computed from integer centavos. |
-| S | Delivery Fee | `Unknown (not configured)` until a delivery rule exists. It is never shown as "Free". |
-| T | Total | With unknown delivery: `2598.00 + delivery (unknown)`. |
+| S | Delivery Fee | `0.00`: delivery is included in the prices. Older test rows say `Unknown (not configured)`. |
+| T | Total | Older test rows: `2598.00 + delivery (unknown)`. |
 | U | Delivery Notes | |
 | V | Staff Status | For staff only. The script never writes here. |
 | W | Staff Notes | For staff only. The script never writes here. |
@@ -210,7 +211,7 @@ Release 2 adds the `COD Orders` tab. To install it:
 
 With the variables set and a deployment that includes them:
 
-1. With `CHECKOUT_MODE=test`, place **one** order on `/checkout/test` using clearly
+1. With `CHECKOUT_MODE=test`, sign in at `/preview` if the store is closed, then place **one** order on `/checkout/test` using clearly
    fictitious details (name `TEST …`, an `example.invalid` email, a dummy
    address). It appears as one row marked `TEST`, and the status page says
    the store has received it.

@@ -24,7 +24,7 @@ describe("server pricing", () => {
     );
     expect(three.ok && three.order.subtotalMinor).toBe(389700);
     expect(three.ok && formatMoney(three.order.subtotalMinor)).toBe("₱3,897.00");
-    expect(three.ok && three.order.usesSamplePrices).toBe(true);
+    expect(three.ok && three.order.usesSamplePrices).toBe(false);
     expect(three.ok && three.order.lines.every((l) => l.unitPriceMinor === 129900 && l.currency === "PHP")).toBe(true);
   });
 

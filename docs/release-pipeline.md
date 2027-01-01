@@ -22,9 +22,9 @@ no longer matches the image tag.
 4. `npm run lint`
 5. `npm test` (Vitest; Google, Supabase and PayMongo are mocked)
 6. `npm run build`, once
-7. Playwright, against `next start` on port 3100 serving that same build.
-   Playwright starts this server itself and never reuses one it did not
-   start.
+7. Playwright, against two `next start` servers on that same build: port 3100
+   with the store open, and port 3101 with the launch gate closed, as deployed.
+   Playwright starts both itself and never reuses one it did not start.
 
 A new push to a pull request cancels that pull request's older run. Runs on
 `main` always finish. CI uses no secrets: checkout is unconfigured there, so

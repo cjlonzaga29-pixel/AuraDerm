@@ -1,13 +1,11 @@
 "use client";
 
-import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 import { Logo } from "@/components/site/Logo";
-import { site } from "@/content/site";
 import { useCart } from "@/hooks/useCart";
 
-// Checkout's own header and footer: the official crest home, a way back to the
-// bag, and the legal links — no marketing navigation while paying.
+// Checkout's own header: the official crest home and a way back to the bag, with
+// no marketing navigation while paying. Its footer is site/SimpleFooter.
 
 export function CheckoutHeader() {
   const { openCart } = useCart();
@@ -26,36 +24,5 @@ export function CheckoutHeader() {
         </button>
       </div>
     </header>
-  );
-}
-
-const LEGAL_LINKS = [
-  { label: "Privacy Policy", href: "/privacy" },
-  { label: "Terms & Conditions", href: "/terms" },
-];
-
-export function CheckoutFooter() {
-  return (
-    <footer className="border-t border-hairline">
-      <div className="mx-auto flex max-w-290 flex-col gap-3 px-4 py-6 font-sans text-sm text-sage-muted sm:flex-row sm:items-center sm:justify-between sm:px-6">
-        <nav aria-label="Legal">
-          <ul className="flex flex-wrap gap-x-6 gap-y-2">
-            {LEGAL_LINKS.map((link) => (
-              <li key={link.href}>
-                <Link
-                  href={link.href}
-                  className="rounded-sm text-cream underline decoration-gold/50 underline-offset-4 transition-colors duration-150 hover:text-gold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  {link.label}
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </nav>
-        <p>
-          &copy; {new Date().getFullYear()} {site.brand}
-        </p>
-      </div>
-    </footer>
   );
 }

@@ -17,7 +17,7 @@ const render = (product: ShopProduct) =>
   );
 
 describe("PurchasePanel", () => {
-  it("offers quantity, Add to bag and Buy now for a sample price, shown without a preview label", () => {
+  it("offers quantity, Add to bag and Buy now with delivery included in the price", () => {
     const html = render(getShopProduct("hair-fall-defense-scalp-vitamin-serum")!);
     expect(html).toContain("₱1,299.00");
     expect(html).not.toContain("Sample price");
@@ -31,7 +31,7 @@ describe("PurchasePanel", () => {
   });
 
   it("keeps the unpriced fallback with no buy controls", () => {
-    const html = render(toShopProduct({ ...site.products[0], samplePrice: null }));
+    const html = render(toShopProduct({ ...site.products[0], priceMinor: null }));
     expect(html).toContain("Price coming soon");
     expect(html).toContain("Purchasing will be available once pricing is confirmed.");
     expect(html).not.toContain("Add to bag");

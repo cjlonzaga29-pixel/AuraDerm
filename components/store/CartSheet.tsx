@@ -109,6 +109,10 @@ export function CartSheet() {
                   {formatMoney(subtotalMinor)}
                 </span>
               </div>
+              <div className="flex items-center justify-between font-sans text-sm text-forest-deep">
+                <span>Delivery</span>
+                <span>Included</span>
+              </div>
 
               <Separator className="bg-border" />
 

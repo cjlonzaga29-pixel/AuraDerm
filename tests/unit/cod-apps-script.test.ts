@@ -498,7 +498,7 @@ describe("checkout → outbox → Apps Script (mocked Google, in-memory database
   it("keeps a COD order through a Google outage, then syncs exactly one row with server totals", async () => {
     const repo = new MemoryOrderRepository();
     const deps: CheckoutDeps = { config: resolveCheckoutConfig(ENV), repo, paymongo: null, sheets: client, log: () => undefined };
-    const placed = await createOrder(input, { clientIp: null, origin: "https://auraderm.test" }, deps);
+    const placed = await createOrder(input, { clientIp: null, origin: "https://auraderm.test", access: "public" }, deps);
     expect(placed.status).toBe(201);
     const reference = String(placed.body.reference);
 
@@ -516,7 +516,7 @@ describe("checkout → outbox → Apps Script (mocked Google, in-memory database
     expect(rows).toHaveLength(1);
     expect(rows[0][7]).toBe("09170000000");
     expect(rows[0][9]).toBe("'=1+1 Test St");
-    expect(rows[0].slice(15, 20)).toEqual(["2", "PHP", "2598.00", "Unknown (not configured)", "2598.00 + delivery (unknown)"]);
+    expect(rows[0].slice(15, 20)).toEqual(["2", "PHP", "2598.00", "0.00", "2598.00"]);
     expect(repo.byReference(reference)!.sheetSyncStatus).toBe("synced");
     expect((await getOrderStatus({ reference, token: String(placed.body.token) }, deps)).body.storeNotified).toBe(true);
   });
@@ -558,9 +558,10 @@ describe("configuration", () => {
         COD_SHEET_SIGNING_SECRET: SECRET,
       }),
       "live",
+      "public",
     );
     expect(status).toEqual({
-      channel: "live", open: false, testPathAvailable: true, deliveryConfigured: false, deliveryByProvince: false,
+      channel: "live", open: false, preview: false, testPathAvailable: true,
     });
     expect(JSON.stringify(status)).not.toMatch(/script\.google|AKfyc|signing-secret|COD_SHEET/);
   });

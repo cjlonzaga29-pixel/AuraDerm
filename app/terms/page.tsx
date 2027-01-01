@@ -3,6 +3,7 @@ import Link from "next/link";
 import { LegalPage, LegalSection } from "@/components/site/LegalPage";
 import { launchTerms } from "@/content/launch";
 import { resolveCheckoutConfig } from "@/lib/server/config";
+import { publicCheckoutMode, storefrontOpen } from "@/lib/server/storefront";
 
 export const metadata: Metadata = {
   title: "Terms & Conditions · AuraDerm Botanicals",
@@ -12,7 +13,8 @@ export const metadata: Metadata = {
 // orders open, these are preview terms. Delivery and returns terms come only
 // from the owner-confirmed text in content/launch.ts; none are invented here.
 export default function TermsPage() {
-  const { mode } = resolveCheckoutConfig();
+  const mode = publicCheckoutMode(resolveCheckoutConfig());
+  const storeOpen = storefrontOpen();
   const live = mode === "live";
   const { deliveryTerms, returnsTerms, contact } = launchTerms;
 
@@ -23,7 +25,7 @@ export default function TermsPage() {
         live ? undefined : (
           <>
             <strong className="font-medium text-gold">Preview terms.</strong> These terms cover the
-            website as a design preview. Terms of sale — including delivery, returns and refunds — will be
+            website before the store opens. Terms of sale — including delivery, returns and refunds — will be
             added and reviewed before the store accepts real orders.
           </>
         )
@@ -41,7 +43,9 @@ export default function TermsPage() {
           This website presents the AuraDerm Botanicals hair and scalp care range.{" "}
           {live
             ? "You can browse products, read product information and order with cash on delivery."
-            : "It is currently a design preview of the store: you can browse products, read product information and try the bag, but the store is not yet selling products."}
+            : storeOpen
+              ? "You can browse products, read product information and try the bag, but the store is not yet selling products."
+              : "The store is coming soon: its shop, bag and checkout are not open to the public yet, and it is not yet selling products."}
         </p>
       </LegalSection>
 
@@ -58,21 +62,15 @@ export default function TermsPage() {
         </p>
       </LegalSection>
 
-      <LegalSection id="packaging-and-prices" title={live ? "Illustrative packaging and prices" : "Illustrative packaging and sample prices"}>
+      <LegalSection id="packaging-and-prices" title="Illustrative packaging and prices">
         <ul>
           <li>
             Product images show <strong>illustrative packaging</strong>. They are design visuals, not
             photographs of the final products, and the final packaging may differ.
           </li>
           <li>
-            {live ? (
-              "Prices shown in the shop are in Philippine pesos and do not include the delivery fee, which is shown with the total at checkout before you place an order."
-            ) : (
-              <>
-                Prices shown in the shop are <strong>sample prices</strong>, used only to test the bag and
-                checkout. They are not retail prices or offers to sell at that price.
-              </>
-            )}
+            Prices shown in the shop are in Philippine pesos and <strong>include delivery</strong>. No
+            delivery fee is added at checkout.
           </li>
         </ul>
       </LegalSection>
@@ -107,8 +105,7 @@ export default function TermsPage() {
         )}
         {live ? null : (
           <p>
-            Delivery pricing has not been set, and no delivery, return or refund terms apply yet because no
-            sales are being made.
+            No delivery, return or refund terms apply yet because no sales are being made.
           </p>
         )}
       </LegalSection>
@@ -134,7 +131,7 @@ export default function TermsPage() {
         <LegalSection id="future-orders" title="Future orders">
           <p>
             When the store opens, orders will be paid by cash on delivery and will be subject to the
-            confirmed retail prices, delivery charges and store policies shown at that time. Those terms of
+            prices, which include delivery, and the store policies shown at that time. Those terms of
             sale will be published on this website before any real order can be placed, and will not take
             away any rights you have under consumer law.
           </p>

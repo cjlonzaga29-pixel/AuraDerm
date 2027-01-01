@@ -1,5 +1,6 @@
 import { CheckoutForm } from "@/components/checkout/CheckoutForm";
-import { CheckoutFooter, CheckoutHeader } from "@/components/checkout/CheckoutChrome";
+import { CheckoutHeader } from "@/components/checkout/CheckoutChrome";
+import { SimpleFooter } from "@/components/site/SimpleFooter";
 import type { PublicCheckoutStatus } from "@/lib/server/config";
 import { MAX_LINE_QUANTITY } from "@/lib/checkout/limits";
 
@@ -36,7 +37,7 @@ export function CheckoutPage({ status, searchParams }: { status: PublicCheckoutS
           <CheckoutForm status={status} buyNow={buyNow} />
         </div>
       </main>
-      <CheckoutFooter />
+      <SimpleFooter />
     </>
   );
 }

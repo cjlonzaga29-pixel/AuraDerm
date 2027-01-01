@@ -35,8 +35,7 @@ test.describe("footer and legal pages P4-P17", () => {
     }
     // One concise preview line in the footer.
     await expect(footer).toContainText("illustrative packaging");
-    await expect(footer).toContainText("samples for testing");
-    await expect(footer.getByText(/Design preview/)).toHaveCount(1);
+    await expect(footer).toContainText("Prices include delivery.");
     await expect(footer).toContainText("Ordering is not open yet.");
     await expect(footer).toContainText(`© ${new Date().getFullYear()} AuraDerm Botanicals`);
     // No invented contact or social links while site.social is empty.
@@ -93,7 +92,7 @@ test.describe("footer and legal pages P4-P17", () => {
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Terms & Conditions");
     await expect(page.getByRole("note")).toContainText("Preview terms.");
     await expect(page.locator("#bag-and-checkout")).toContainText("Checkout is switched off");
-    await expect(page.locator("main")).not.toContainText(/no refunds|free shipping|governing law/i);
+    await expect(page.locator("main")).not.toContainText(/no refunds|free shipping|governing law|sample price/i);
     await expect(page.locator("main")).not.toContainText("[");
   });
 

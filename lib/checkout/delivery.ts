@@ -1,21 +1,16 @@
-// Delivery pricing. The rule itself is owner-confirmed data (content/launch.ts);
-// with no rule the fee is unknown, never zero and never "free".
+// Delivery terms. Owner decision (P4-P38): delivery is included in the product
+// price, so an order's delivery fee is always zero and its total is the sum of
+// its items. Only the served areas vary; they are owner-confirmed data in
+// content/launch.ts.
 
-export type DeliveryZone = {
-  name: string;
-  /** Province names served at this fee, or "all" for every address. */
-  provinces: string[] | "all";
-  feeMinor: number;
+export type DeliveryTerms = {
+  included: true;
+  /** Province names served, "all" for every address, or null until confirmed. */
+  areas: string[] | "all" | null;
 };
 
-export type DeliveryRule = { zones: DeliveryZone[] };
-
-export type DeliveryQuote =
-  | { kind: "unconfigured" }
-  /** The fee depends on the province, which has not been given yet. */
-  | { kind: "needs_province" }
-  | { kind: "not_served" }
-  | { kind: "priced"; feeMinor: number; zone: string };
+/** What delivery adds to an order, in minor units. */
+export const DELIVERY_FEE_MINOR = 0;
 
 const METRO_MANILA = new Set(["metro manila", "metropolitan manila", "ncr", "national capital region", "manila"]);
 
@@ -31,25 +26,11 @@ export function normalizeProvince(value: string): string {
   return METRO_MANILA.has(name) ? "metro manila" : name;
 }
 
-/** True when the fee cannot be known before the customer gives a province. */
-export function feeDependsOnProvince(rule: DeliveryRule | null): boolean {
-  return rule !== null && !(rule.zones.length === 1 && rule.zones[0].provinces === "all");
-}
+export const areasConfirmed = ({ areas }: DeliveryTerms) => areas === "all" || (areas !== null && areas.length > 0);
 
-export function quoteDelivery(rule: DeliveryRule | null, province: string | null): DeliveryQuote {
-  if (!rule) return { kind: "unconfigured" };
-  const name = province ? normalizeProvince(province) : "";
-  if (!name && feeDependsOnProvince(rule)) return { kind: "needs_province" };
-  // A named province wins over a catch-all zone, whatever their order.
-  const zone =
-    rule.zones.find((z) => z.provinces !== "all" && z.provinces.some((p) => normalizeProvince(p) === name)) ??
-    rule.zones.find((z) => z.provinces === "all");
-  return zone ? { kind: "priced", feeMinor: zone.feeMinor, zone: zone.name } : { kind: "not_served" };
-}
-
-export function isValidDeliveryRule(rule: DeliveryRule): boolean {
-  return (
-    rule.zones.length > 0 &&
-    rule.zones.every((z) => Number.isInteger(z.feeMinor) && z.feeMinor >= 0 && (z.provinces === "all" || z.provinces.length > 0))
-  );
+/** False only when the served areas are known and do not include the province. */
+export function servesProvince({ areas }: DeliveryTerms, province: string): boolean {
+  if (areas === "all" || areas === null) return true;
+  const name = normalizeProvince(province);
+  return areas.some((area) => normalizeProvince(area) === name);
 }

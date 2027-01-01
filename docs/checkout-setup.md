@@ -4,19 +4,55 @@ Checkout is **cash on delivery (COD) only**. The server prices each order,
 stores it in Supabase, and copies it to the owner's private Google Sheet
 through a signed Apps Script web app (see `docs/cod-apps-script.md`).
 
+Two separate settings control it. Changing one never does the other's job.
+
+| Setting | Question it answers | Values |
+| --- | --- | --- |
+| `STOREFRONT` | Who may reach the store? | `open`: everyone. Anything else, or unset: **Coming Soon**. |
+| `CHECKOUT_MODE` | What orders does the backend take? | `live`: real COD orders. `test`: test orders. Otherwise: none. |
+
+## The launch gate (`STOREFRONT`)
+
+While the store is closed (`proxy.ts`, `lib/server/storefront.ts`):
+
+- `/` shows the Coming Soon page. Every other page, including direct `/shop`,
+  product and `/checkout` links, redirects there.
+- `/privacy` and `/terms` stay readable, without links into the store.
+- `/api/checkout/*` answers 503 `store_not_open`. The order endpoint checks the
+  gate again itself, so it does not rely on the proxy.
+- The sheet retry and webhook endpoints still run; they authenticate each call.
+
+A new route is closed by default: public ones are listed in `ALWAYS_PUBLIC`.
+
+### Owner preview
+
+Set `STORE_PREVIEW_SECRET` (at least 32 random characters) and open `/preview`.
+Entering the key sets a signed, HttpOnly cookie in that browser for 8 hours, and
+the whole store becomes visible there. Without the variable there is no preview.
+Query parameters do nothing. To sign everyone out, change the key and redeploy.
+
+With `CHECKOUT_MODE=live`, the preview shows the real COD checkout and can place
+orders. Those are **real records** (`AD-L-…`, tab "COD Orders"), so the server
+refuses a preview order unless the full name starts with `TEST`, for example
+`TEST — DO NOT FULFILL`. Delete or cancel the row afterwards. To leave the real
+list untouched, use `CHECKOUT_MODE=test` and `/checkout/test` instead.
+
+## What `CHECKOUT_MODE` does
+
 | `CHECKOUT_MODE` | `/checkout` | `/checkout/test` |
 | --- | --- | --- |
 | `test` | Closed ("Ordering is not open yet"), links to the test path | Test orders, `AD-T-…`, sheet tab "Test orders" |
 | `live` | Real COD orders, `AD-L-…`, sheet tab "COD Orders" | Does not exist (404) |
 | unset or other | Closed | Does not exist (404) |
 
-`live` works only when all of these are true. If one is missing, checkout is
-closed; it never falls back to test.
+`live` needs a confirmed `priceMinor` for every product in `content/site.ts`, the
+database and the order sheet. If one is missing, checkout is closed; it never
+falls back to test.
 
-- every product in `content/site.ts` has a confirmed `priceMinor`;
-- `content/launch.ts` has the delivery rule, delivery terms, returns terms and
-  a store contact;
-- the database and the order sheet are both configured.
+**The public** can place real orders only when the store is open, the mode is
+`live`, and `content/launch.ts` has the delivery areas, delivery terms, returns
+terms and a store contact. Until then, `/checkout` stays closed to them even if
+the store is open.
 
 **Online payment is switched off in code** (`ONLINE_PAYMENT_ENABLED` in
 `lib/server/config.ts`) in every mode: no PayMongo client is created, the
@@ -46,10 +82,9 @@ PayMongo.
   not been updated yet.
 - Accepted items leave the bag only after the order is durably recorded. Buy
   now never changes the bag.
-- Delivery fees come from `content/launch.ts`: one fee for everywhere, or a fee
-  per list of provinces. An unlisted province is refused. While there is no
-  rule, test orders are recorded with `shipping_minor = null`, and the server
-  and database both refuse live orders.
+- Delivery is included in the product price. No fee is ever added: the order is
+  stored with `shipping_minor = 0`, and its total is the sum of its items. Once
+  the served provinces are listed in `content/launch.ts`, others are refused.
 - Customer details never appear in logs. Logs carry order references and
   error kinds only.
 
@@ -61,7 +96,9 @@ same names.
 
 | Name | Purpose |
 | --- | --- |
-| `CHECKOUT_MODE` | `test` or `live`; see the table at the top. Anything else closes checkout. |
+| `STOREFRONT` | `open` opens the store to the public. Anything else shows Coming Soon. |
+| `STORE_PREVIEW_SECRET` | Owner preview key for `/preview`, at least 32 characters. Optional. |
+| `CHECKOUT_MODE` | `test` or `live`; see above. Anything else closes checkout. |
 | `SITE_URL` | Public origin used for PayMongo success/cancel URLs, e.g. `https://<your-domain>`. Defaults to the request origin. |
 | `SUPABASE_URL` | Must be `https://brrydhnpwkfejehksdkn.supabase.co`. Any other project is refused. |
 | `SUPABASE_SERVICE_ROLE_KEY` | Service-role (or `sb_secret_…`) key. Server only. |
@@ -128,6 +165,7 @@ endpoint, which is once a day on the Hobby plan. You can also call
 - Test orders are never counted as sales (see below).
 - For a check, use the name `TEST — DO NOT FULFILL`, an `example.invalid`
   email and a dummy address.
+- While the store is closed, sign in at `/preview` first.
 - To switch checkout off, unset `CHECKOUT_MODE` and redeploy.
 
 ## Sold counts (future)
@@ -144,14 +182,20 @@ Test orders never count.
    version, then check it (`docs/cod-apps-script.md`, "Updating the script").
    Do this **first**: the older script refuses live orders, which would then
    wait in the queue.
-2. Set each product's confirmed `priceMinor` in `content/site.ts`, and fill in
-   `content/launch.ts`, both from the owner's confirmed values only. Merge
-   through a pull request.
-3. Set `CHECKOUT_MODE=live` in Vercel (Production) and redeploy.
-4. Check that `/checkout` shows "Place COD order" with the right fee and total.
+2. Fill in `content/launch.ts` (delivery areas, delivery terms, returns terms,
+   contact) from the owner's confirmed values only. Merge through a pull request.
+   Prices are already confirmed: PHP 1,299 each, delivery included.
+3. In Vercel (Production), set `CHECKOUT_MODE=live` and `STORE_PREVIEW_SECRET`,
+   then redeploy. The public still sees Coming Soon.
+4. Sign in at `/preview` and check that `/checkout` shows "Place COD order" with
+   "Delivery: Included" and the right total. Place one order named
+   `TEST — DO NOT FULFILL` and check that it arrives in "COD Orders" once.
+5. **Open the store:** set `STOREFRONT=open` in Vercel (Production) and redeploy.
 
-To close ordering again, set `CHECKOUT_MODE` to `test` (or unset it) and
-redeploy. Orders already saved are still delivered to the sheet.
+To stop taking orders but keep the shop visible, unset `CHECKOUT_MODE` and
+redeploy. To return to Coming Soon, unset `STOREFRONT` and redeploy; this also
+hides order-status pages from customers who already ordered. Orders already saved
+are still delivered to the sheet in both cases.
 
 Net contents (`size`) are not confirmed either. They do not block ordering;
 the shop simply does not show them.

@@ -1,10 +1,7 @@
 import type { Metadata } from "next";
 import { Bebas_Neue, Cormorant_Garamond, Jost } from "next/font/google";
 import "./globals.css";
-import { Footer } from "@/components/site/Footer";
-import { FooterGate } from "@/components/site/FooterGate";
 import { CartProvider } from "@/context/CartContext";
-import { CartSheet } from "@/components/store/CartSheet";
 
 const displayFont = Bebas_Neue({
   variable: "--font-display",
@@ -44,13 +41,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       className={`${displayFont.variable} ${headingFont.variable} ${sansFont.variable} h-full antialiased`}
     >
       <body className="min-h-full flex flex-col">
-        <CartProvider>
-          {children}
-          <FooterGate>
-            <Footer />
-          </FooterGate>
-          <CartSheet />
-        </CartProvider>
+        <CartProvider>{children}</CartProvider>
       </body>
     </html>
   );
