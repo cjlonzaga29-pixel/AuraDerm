@@ -121,7 +121,7 @@ describe("checkout configuration", () => {
   it("keeps live checkout closed without the order sheet, and lists what is unconfirmed", () => {
     const config = resolveCheckoutConfig({ ...supa, CHECKOUT_MODE: "live" });
     expect(config.mode).toBe("disabled");
-    expect(config.issues[0]).toMatch(/Delivery areas not confirmed/);
+    expect(config.issues[0]).toMatch(/Store contact not confirmed/);
     expect(config.onlineEnabled).toBe(false);
   });
 
@@ -137,7 +137,7 @@ describe("checkout configuration", () => {
     expect(resolveCheckoutConfig({ PAYMONGO_SECRET_KEY: "sk_test_x", PAYMONGO_WEBHOOK_SECRET: "w" }).paymongo?.secretKey).toBe("sk_test_x");
   });
 
-  it("has delivery included in the price, with the served areas still unconfirmed", () => {
-    expect(resolveCheckoutConfig({ ...supa, CHECKOUT_MODE: "test" }).delivery).toEqual({ included: true, areas: null });
+  it("has delivery included in the price, and serves every province", () => {
+    expect(resolveCheckoutConfig({ ...supa, CHECKOUT_MODE: "test" }).delivery).toEqual({ included: true, areas: "all" });
   });
 });

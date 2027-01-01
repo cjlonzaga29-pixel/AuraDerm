@@ -406,8 +406,8 @@ describe("live cash on delivery", () => {
   // Made-up launch values: they prove the mechanism and are not store terms.
   const TERMS: LaunchTerms = {
     delivery: { included: true, areas: ["Metro Manila", "Cavite"] },
-    deliveryTerms: ["Example delivery terms."],
-    returnsTerms: ["Example returns terms."],
+    deliveryTerms: [{ paragraphs: ["Example delivery terms."] }],
+    returnsTerms: [{ paragraphs: ["Example returns terms."] }],
     contact: { label: "store@example.invalid", href: "mailto:store@example.invalid" },
   };
   const LIVE_ENV = { ...ENV, CHECKOUT_MODE: "live" };
@@ -442,14 +442,9 @@ describe("live cash on delivery", () => {
       expect(access({ ...TERMS, [key]: null }, OPEN), key).toBe("closed");
     }
     for (const areas of [null, []]) expect(access({ ...TERMS, delivery: { included: true, areas } }, OPEN)).toBe("closed");
-    // As committed: the owner still has to confirm these.
+    // As committed: the owner still has to supply a contact.
     const today = resolveCheckoutConfig(LIVE_ENV);
-    expect(today.launchBlockers).toEqual([
-      "Delivery areas not confirmed.",
-      "Delivery terms not confirmed.",
-      "Returns and refunds terms not confirmed.",
-      "Store contact not confirmed.",
-    ]);
+    expect(today.launchBlockers).toEqual(["Store contact not confirmed."]);
     expect(orderAccess(today, OPEN)).toBe("closed");
     expect(orderAccess(today, PREVIEWER)).toBe("preview");
   });

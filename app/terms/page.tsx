@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { LegalPage, LegalSection } from "@/components/site/LegalPage";
-import { launchTerms } from "@/content/launch";
+import { launchTerms, type PolicySection } from "@/content/launch";
 import { resolveCheckoutConfig } from "@/lib/server/config";
 import { publicCheckoutMode, storefrontOpen } from "@/lib/server/storefront";
 
@@ -9,9 +9,32 @@ export const metadata: Metadata = {
   title: "Terms & Conditions · AuraDerm Botanicals",
 };
 
+// A policy's text comes only from content/launch.ts; none is invented here.
+function Policy({ sections, live }: { sections: PolicySection[] | null; live: boolean }) {
+  return (
+    <>
+      {live ? null : (
+        <p>
+          <strong>These policies apply to orders placed once ordering opens.</strong>
+        </p>
+      )}
+      {sections ? (
+        sections.map(({ title, paragraphs }) => (
+          <div key={title ?? "overview"} className="flex flex-col gap-2">
+            {title ? <h3 className="font-sans text-base font-medium text-cream">{title}</h3> : null}
+            {paragraphs.map((text) => <p key={text}>{text}</p>)}
+          </div>
+        ))
+      ) : (
+        <p>This policy will be published here before the store accepts real orders.</p>
+      )}
+    </>
+  );
+}
+
 // Follows the checkout mode (lib/server/config). Until real cash-on-delivery
-// orders open, these are preview terms. Delivery and returns terms come only
-// from the owner-confirmed text in content/launch.ts; none are invented here.
+// orders open, these are preview terms. The delivery and returns policies are
+// always readable, marked as applying once ordering opens until it does.
 export default function TermsPage() {
   const mode = publicCheckoutMode(resolveCheckoutConfig());
   const storeOpen = storefrontOpen();
@@ -24,9 +47,9 @@ export default function TermsPage() {
       draftNotice={
         live ? undefined : (
           <>
-            <strong className="font-medium text-gold">Preview terms.</strong> These terms cover the
-            website before the store opens. Terms of sale — including delivery, returns and refunds — will be
-            added and reviewed before the store accepts real orders.
+            <strong className="font-medium text-gold">Preview terms.</strong> The store is not
+            taking orders yet. The delivery and returns policies below can be read now and will be
+            reviewed before the store accepts real orders.
           </>
         )
       }
@@ -103,36 +126,34 @@ export default function TermsPage() {
             made on this website.
           </p>
         )}
-        {live ? null : (
+      </LegalSection>
+
+      <LegalSection id="delivery" title="Delivery Policy">
+        <Policy sections={deliveryTerms} live={live} />
+      </LegalSection>
+
+      <LegalSection id="returns" title="Returns & Refunds Policy">
+        <Policy sections={returnsTerms} live={live} />
+      </LegalSection>
+
+      <LegalSection id="contact" title="Contact">
+        {contact ? (
           <p>
-            No delivery, return or refund terms apply yet because no sales are being made.
+            For questions about an order, contact us at <a href={contact.href}>{contact.label}</a>.
+          </p>
+        ) : (
+          <p>
+            Store contact details have not been published yet. They will be added here before the store
+            accepts real orders.
           </p>
         )}
       </LegalSection>
 
-      {live ? (
-        <>
-          <LegalSection id="delivery" title="Delivery">
-            {deliveryTerms?.map((text) => <p key={text}>{text}</p>)}
-          </LegalSection>
-          <LegalSection id="returns" title="Returns and refunds">
-            {returnsTerms?.map((text) => <p key={text}>{text}</p>)}
-            <p>These terms do not take away any rights you have under consumer law.</p>
-          </LegalSection>
-          {contact ? (
-            <LegalSection id="contact" title="Contact">
-              <p>
-                For questions about an order, contact us at <a href={contact.href}>{contact.label}</a>.
-              </p>
-            </LegalSection>
-          ) : null}
-        </>
-      ) : (
+      {live ? null : (
         <LegalSection id="future-orders" title="Future orders">
           <p>
             When the store opens, orders will be paid by cash on delivery and will be subject to the
-            prices, which include delivery, and the store policies shown at that time. Those terms of
-            sale will be published on this website before any real order can be placed, and will not take
+            prices, which include delivery, and the store policies shown at that time. They will not take
             away any rights you have under consumer law.
           </p>
         </LegalSection>
