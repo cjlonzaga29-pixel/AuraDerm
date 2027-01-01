@@ -127,6 +127,8 @@ export function CheckoutForm({
   const hydrated = useSyncExternalStore(noopSubscribe, () => true, () => false);
   const enabled = status.open;
   const test = status.channel === "test";
+  // What kind of order this page places; the server refuses any other.
+  const orderMode = !test && status.preview ? "preview" : status.channel;
 
   const lines = useMemo(
     () => (buyNow ? [buyNow] : items.map((item) => ({ handle: item.handle, quantity: item.quantity }))),
@@ -238,7 +240,7 @@ export function CheckoutForm({
     setSubmitting(true);
     // The same attempt (same items and details) reuses its key, also after a
     // refresh, so submitting again cannot create a second order.
-    const signature = JSON.stringify([status.channel, linesKey, check.customer]);
+    const signature = JSON.stringify([orderMode, linesKey, check.customer]);
     if (attempt.current?.signature !== signature) {
       attempt.current = { signature, key: await attemptKeyFor(signature) };
     }
@@ -246,7 +248,7 @@ export function CheckoutForm({
     const sent = await sendOrder(
       JSON.stringify({
         idempotencyKey: attempt.current.key,
-        mode: status.channel,
+        mode: orderMode,
         ...(test ? { acknowledgeTestMode: true } : {}),
         paymentMethod: "cod",
         lines,
@@ -324,7 +326,7 @@ export function CheckoutForm({
     : test && !acknowledged
       ? "Tick the test-order confirmation to continue."
       : null;
-  const actionLabel = test ? "Place test COD order" : "Place COD order";
+  const actionLabel = test || status.preview ? "Place test COD order" : "Place COD order";
 
   const banner = test || !enabled || status.preview;
 
@@ -552,7 +554,7 @@ function StatusBanner({ status, buyNow }: { status: PublicCheckoutStatus; buyNow
           {test
             ? "For trying out the ordering process only. Nothing is delivered and nothing is charged. Test orders are saved and kept apart from real ones."
             : status.preview
-              ? "An order placed here is saved to the store’s real order list. Start the full name with TEST so nobody delivers it."
+              ? "Orders placed here are test orders, not for delivery. Each is marked “TEST — DO NOT FULFILL” and kept apart from real orders. Use made-up details."
               : "You can review your items and the form, but nothing you enter is sent or saved."}
         </p>
         {status.testPathAvailable ? (

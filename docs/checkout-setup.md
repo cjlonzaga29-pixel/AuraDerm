@@ -34,18 +34,24 @@ Entering the key sets a signed, HttpOnly cookie in that browser for 8 hours, and
 there the store works as if open: sharp images, buy buttons and checkout. Without the variable there is no preview.
 Query parameters do nothing. To sign everyone out, change the key and redeploy.
 
-With `CHECKOUT_MODE=live`, the preview shows the real COD checkout and can place
-orders. Those are **real records** (`AD-L-…`, tab "COD Orders"), so the server
-refuses a preview order unless the full name starts with `TEST`, for example
-`TEST — DO NOT FULFILL`. Delete or cancel the row afterwards. To leave the real
-list untouched, use `CHECKOUT_MODE=test` and `/checkout/test` instead.
+The cookie works only while its session is listed on the server
+(`lib/server/preview-session.ts`, kept in Vercel's Runtime Cache). **Sign out** at
+`/preview` removes the session, so a copied cookie stops working too. If Vercel
+evicts an entry early, that browser is signed out; sign in again. After 10 wrong
+keys from one address in 15 minutes, sign-in is refused until the window ends.
+The form is accepted only from the site's own pages.
+
+With `CHECKOUT_MODE=live`, the preview shows the COD checkout and can place
+orders, but the server records every one as a **test order**: `AD-T-…`, tab
+"Test orders", never counted as sold. It puts `TEST — DO NOT FULFILL` in front of
+the name, whatever was typed. "COD Orders" receives nothing from the preview.
 
 ## What `CHECKOUT_MODE` does
 
 | `CHECKOUT_MODE` | `/checkout` | `/checkout/test` |
 | --- | --- | --- |
 | `test` | Closed ("Ordering is not open yet"), links to the test path | Test orders, `AD-T-…`, sheet tab "Test orders" |
-| `live` | Real COD orders, `AD-L-…`, sheet tab "COD Orders" | Does not exist (404) |
+| `live` | Real COD orders, `AD-L-…`, sheet tab "COD Orders". For the owner preview: test orders, `AD-T-…`, "Test orders" | Does not exist (404) |
 | unset or other | Closed | Does not exist (404) |
 
 `live` needs a confirmed `priceMinor` for every product in `content/site.ts`, the
@@ -194,9 +200,10 @@ Test orders never count.
    applying once ordering opens), and prices of PHP 1,299 each, delivery included.
 3. In Vercel (Production), set `CHECKOUT_MODE=live` and `STORE_PREVIEW_SECRET`,
    then redeploy. The public still sees products as Coming Soon.
-4. Sign in at `/preview` and check that `/checkout` shows "Place COD order" with
-   "Delivery: Included" and the right total. Place one order named
-   `TEST — DO NOT FULFILL` and check that it arrives in "COD Orders" once.
+4. Sign in at `/preview` and check that `/checkout` shows "Place test COD order"
+   with "Delivery: Included" and the right total. Place one order and check that
+   it arrives in "Test orders" once. The first public order is the first one in
+   "COD Orders", so watch that it arrives.
 5. **Open the store:** set `STOREFRONT=open` in Vercel (Production) and redeploy.
 
 To stop taking orders but keep the shop visible, unset `CHECKOUT_MODE` and

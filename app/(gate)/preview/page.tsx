@@ -12,9 +12,16 @@ export const metadata: Metadata = {
   robots: { index: false, follow: false },
 };
 
+const ERRORS: Record<string, string> = {
+  "1": "That key was not accepted.",
+  limit: "Too many wrong keys. Please wait 15 minutes, then try again.",
+  unavailable: "That did not work just now. Please try again.",
+};
+
 // Owner sign-in to use the store before launch. Plain forms: no script needed.
 export default async function PreviewPage(props: PageProps<"/preview">) {
-  const { error } = await props.searchParams;
+  const { error: code } = await props.searchParams;
+  const error = typeof code === "string" && Object.hasOwn(ERRORS, code) ? ERRORS[code] : null;
   const { preview } = await pageVisitor();
   if (!previewConfigured()) redirect("/");
 
@@ -31,8 +38,13 @@ export default async function PreviewPage(props: PageProps<"/preview">) {
           {preview ? (
             <>
               <p className="text-base leading-relaxed text-sage-muted">
-                You are signed in. In this browser only, for up to 8 hours, products show without the Coming Soon treatment and checkout can be tried.
+                You are signed in. In this browser only, for up to 8 hours, products show without the Coming Soon treatment and checkout can be tried. Orders placed here are test orders, not for delivery.
               </p>
+              {error ? (
+                <p role="alert" className="text-base text-cream">
+                  {error}
+                </p>
+              ) : null}
               <Button variant="primary" size="cta" href="/" className="justify-center">
                 Open the store
               </Button>
@@ -58,7 +70,7 @@ export default async function PreviewPage(props: PageProps<"/preview">) {
                 />
                 {error ? (
                   <p id="preview-error" role="alert" className="text-base text-cream">
-                    That key was not accepted.
+                    {error}
                   </p>
                 ) : null}
               </div>

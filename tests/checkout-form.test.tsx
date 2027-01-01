@@ -71,11 +71,12 @@ describe("CheckoutForm states", () => {
     expect(html).not.toContain('id="checkout-status"');
   });
 
-  it("owner preview: the real form, with a banner saying how to mark the order", () => {
+  it("owner preview: the real form, with a banner saying its orders are tests", () => {
     const html = render(PREVIEW);
     expect(html).toContain("Owner preview: closed to the public");
-    expect(html).toContain("Start the full name with TEST");
-    expect(html).toContain("Place COD order");
+    expect(html).toContain("test orders, not for delivery");
+    expect(html).toContain("TEST — DO NOT FULFILL");
+    expect(html).toContain("Place test COD order");
     expect(html).not.toContain('id="checkout-ack"');
   });
 });

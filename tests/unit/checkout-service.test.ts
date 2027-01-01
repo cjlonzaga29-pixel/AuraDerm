@@ -456,17 +456,34 @@ describe("live cash on delivery", () => {
     expect(repo.orders).toHaveLength(0);
   });
 
-  it("accepts a preview order only when its name is marked TEST", async () => {
+  it("always records an owner-preview order as a marked test order, whatever name is typed", async () => {
     const preview = { ...ctx, access: "preview" as const };
-    for (const fullName of ["Maria Santos", "Testa Cruz", "Maria TEST"]) {
-      const refused = await createOrder(liveOrder({ customer: { ...CUSTOMER, fullName } }), preview, live());
-      expect(refused.body, fullName).toMatchObject({ error: "invalid_customer", fieldErrors: { fullName: expect.any(String) } });
+    for (const [n, [typed, saved]] of Object.entries([
+      ["Maria Santos", "TEST — DO NOT FULFILL — Maria Santos"],
+      ["TEST — DO NOT FULFILL", "TEST — DO NOT FULFILL"],
+      ["M".repeat(100), `TEST — DO NOT FULFILL — ${"M".repeat(76)}`],
+    ])) {
+      const body = liveOrder({ mode: "preview", idempotencyKey: `preview-order-key-${n}`, customer: { ...CUSTOMER, fullName: typed } });
+      const result = await createOrder(body, preview, live());
+      expect(result.status).toBe(201);
+      const again = await createOrder(body, preview, live());
+      expect(again).toMatchObject({ status: 200, body: { reference: result.body.reference } });
+      const stored = repo.byReference(String(result.body.reference))!;
+      expect(stored.reference).toMatch(/^AD-T-/);
+      expect(stored).toMatchObject({ mode: "test", paymentStatus: "cod_pending", fulfillmentStatus: "awaiting_confirmation", totalMinor: 259800 });
+      expect(countsTowardSold({ ...stored, fulfillmentStatus: "delivered" })).toBe(false);
+      await processSheetOutbox(live());
+      expect(sheets.rows.at(-1)).toMatchObject({ mode: "test", customer: { name: saved } });
     }
+    expect(repo.orders).toHaveLength(3);
+    expect(sheets.rows).toHaveLength(3);
+  });
+
+  it("an owner-preview page cannot place a real order, or a previewer a live one", async () => {
+    expect((await createOrder(liveOrder({ mode: "preview" }), ctx, live())).body.error).toBe("checkout_mode_mismatch");
+    expect((await createOrder(liveOrder(), { ...ctx, access: "preview" }, live())).body.error).toBe("checkout_mode_mismatch");
+    expect((await createOrder(liveOrder({ mode: "preview", paymentMethod: "online" }), { ...ctx, access: "preview" }, live())).body.error).toBe("online_unavailable");
     expect(repo.orders).toHaveLength(0);
-    const marked = await createOrder(liveOrder({ customer: { ...CUSTOMER, fullName: "TEST — DO NOT FULFILL" } }), preview, live());
-    expect(marked.status).toBe(201);
-    await processSheetOutbox(live());
-    expect(sheets.rows[0]).toMatchObject({ mode: "live", customer: { name: "TEST — DO NOT FULFILL" } });
   });
 
   it("records an unpaid order awaiting confirmation whose total is the product prices", async () => {

@@ -1,7 +1,8 @@
 import { after } from "next/server";
 import { createOrder, processSheetOutbox } from "@/lib/server/checkout";
 import { checkoutDeps, clientIp, readJson } from "@/lib/server/deps";
-import { orderAccess, requestVisitor } from "@/lib/server/storefront";
+import { orderAccess } from "@/lib/server/storefront";
+import { requestVisitor } from "@/lib/server/visitor";
 
 // Creates an order: real or test, as configured (lib/server/config.ts), and only
 // for visitors the launch gate lets in (lib/server/storefront.ts). The order is
@@ -13,7 +14,7 @@ export async function POST(request: Request) {
     return Response.json({ ok: false, error: "invalid_request", message: "The order could not be read." }, { status: 400 });
   }
   const deps = checkoutDeps();
-  const access = orderAccess(deps.config, requestVisitor(request));
+  const access = orderAccess(deps.config, await requestVisitor(request));
   const result = await createOrder(body, { clientIp: clientIp(request), origin: new URL(request.url).origin, access }, deps);
   if (result.syncSheets) {
     after(async () => {
