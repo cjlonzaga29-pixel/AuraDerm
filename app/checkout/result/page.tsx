@@ -7,7 +7,7 @@ export const metadata: Metadata = {
   title: "Order status · AuraDerm Botanicals",
 };
 
-// Landing page after checkout or a PayMongo redirect. Arriving here proves
+// Landing page after checkout. Arriving here proves
 // nothing: the status shown is always read from the server.
 export default async function CheckoutResultPage(props: PageProps<"/checkout/result">) {
   const searchParams = await props.searchParams;

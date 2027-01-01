@@ -2,10 +2,11 @@ import "server-only";
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { getShopProducts, type ShopProduct } from "@/lib/catalog";
 import { describePricingError, priceLines } from "@/lib/checkout/pricing";
+import { quoteDelivery } from "@/lib/checkout/delivery";
 import { isPaymentMethod, validateCustomer, type FieldErrors } from "@/lib/checkout/customer";
 import { ORDER_RATE_LIMIT, ORDER_RATE_WINDOW_SECONDS } from "@/lib/checkout/limits";
 import type { CheckoutConfig } from "@/lib/server/config";
-import { RepositoryError, type OrderRepository, type StoredOrder } from "@/lib/server/repository";
+import { RepositoryError, type NewOrder, type OrderRepository, type StoredOrder } from "@/lib/server/repository";
 import {
   PayMongoError,
   parseWebhookEvent,
@@ -65,6 +66,11 @@ export function quoteOrder(body: unknown, deps: Pick<CheckoutDeps, "config" | "p
   const priced = priceLines(lines, deps.products ?? getShopProducts());
   if (!priced.ok) return fail(400, priced.error.code, describePricingError(priced.error));
   const { order } = priced;
+  // Only the province matters to the fee; no other address detail is sent here.
+  const rawProvince = (body as Record<string, unknown>).province;
+  const province = typeof rawProvince === "string" ? rawProvince.slice(0, 100) : null;
+  const delivery = quoteDelivery(deps.config.delivery, province);
+  const shippingMinor = delivery.kind === "priced" ? delivery.feeMinor : null;
   return {
     status: 200,
     body: {
@@ -72,8 +78,9 @@ export function quoteOrder(body: unknown, deps: Pick<CheckoutDeps, "config" | "p
       lines: order.lines,
       currency: order.currency,
       subtotalMinor: order.subtotalMinor,
-      shippingMinor: deps.config.shippingMinor,
-      totalMinor: order.subtotalMinor + (deps.config.shippingMinor ?? 0),
+      delivery: delivery.kind,
+      shippingMinor,
+      totalMinor: order.subtotalMinor + (shippingMinor ?? 0),
       usesSamplePrices: order.usesSamplePrices,
     },
   };
@@ -149,12 +156,18 @@ export async function createOrder(
   deps: CheckoutDeps,
 ): Promise<ApiResult & { syncSheets?: boolean }> {
   const { config, repo, log } = deps;
-  if (config.mode !== "test" || !repo || !config.supabase) {
+  if (config.mode === "disabled" || !repo || !config.supabase) {
     return fail(503, "checkout_unavailable", "Checkout is not enabled on this site yet, so no order was placed.");
   }
+  const mode = config.mode;
 
   const input = (typeof body === "object" && body !== null ? body : {}) as Record<string, unknown>;
-  if (input.acknowledgeTestMode !== true) {
+  // The page says which kind of order it places, so a test page left open can
+  // never place a real order, or the other way round.
+  if (input.mode !== mode) {
+    return fail(409, "checkout_mode_mismatch", "Checkout has changed since this page loaded. No order was placed; please reload the page.");
+  }
+  if (mode === "test" && input.acknowledgeTestMode !== true) {
     return fail(400, "test_mode_not_acknowledged", "Please confirm that you understand this is a test order.");
   }
   const idempotencyKey = typeof input.idempotencyKey === "string" ? input.idempotencyKey : "";
@@ -165,8 +178,9 @@ export async function createOrder(
     return fail(400, "invalid_payment_method", "Choose a payment method.");
   }
   const paymentMethod = input.paymentMethod;
-  if (paymentMethod === "online" && !deps.paymongo) {
-    return fail(503, "online_unavailable", "Online payment is not available in test mode right now.");
+  // Online payment is switched off, and never possible for a live order.
+  if (paymentMethod === "online" && (!config.onlineEnabled || mode !== "test" || !deps.paymongo)) {
+    return fail(503, "online_unavailable", "Online payment is not available. Please choose cash on delivery.");
   }
 
   const priced = priceLines(input.lines, deps.products ?? getShopProducts());
@@ -186,45 +200,74 @@ export async function createOrder(
     return fail(400, "invalid_customer", "Please check the highlighted fields.", { fieldErrors: customer.errors satisfies FieldErrors });
   }
 
-  // Test orders may be recorded without a delivery price; live orders could
-  // not be (and live mode is not enabled at all).
-  const shippingMinor = config.shippingMinor;
+  const delivery = quoteDelivery(config.delivery, customer.customer.address.province);
+  if (delivery.kind === "not_served") {
+    return fail(400, "invalid_customer", "We don’t deliver to this province yet.", {
+      fieldErrors: { province: "We don’t deliver to this province yet." } satisfies FieldErrors,
+    });
+  }
+  // Test orders may be recorded without a delivery price; a real order needs
+  // confirmed prices and a known fee (the database enforces the same rule).
+  const shippingMinor = delivery.kind === "priced" ? delivery.feeMinor : null;
+  if (mode === "live" && (shippingMinor === null || pricedOrder.usesSamplePrices)) {
+    return fail(503, "checkout_unavailable", "The final amount for this order is not available yet, so no order was placed.");
+  }
   const totalMinor = pricedOrder.subtotalMinor + (shippingMinor ?? 0);
+  // What the customer agreed to pay on delivery must be the recorded total.
+  if (input.expectedTotalMinor !== totalMinor) {
+    return fail(409, "price_changed", "The delivery fee or total has changed. Please review your order.", {
+      subtotalMinor: pricedOrder.subtotalMinor,
+      totalMinor,
+    });
+  }
   const token = accessTokenFor(config, idempotencyKey);
   const requestHash = sha256(
     JSON.stringify({
+      mode,
       lines: pricedOrder.lines.map((l) => [l.handle, l.quantity]).sort(),
       customer: customer.customer,
       paymentMethod,
     }),
   );
 
+  const newOrder: NewOrder = {
+    reference: newReference(mode),
+    idempotencyKey,
+    requestHash,
+    accessTokenHash: sha256(token),
+    mode,
+    currency: "PHP",
+    subtotalMinor: pricedOrder.subtotalMinor,
+    shippingMinor,
+    totalMinor,
+    usesSamplePrices: pricedOrder.usesSamplePrices,
+    customer: customer.customer,
+    paymentMethod,
+    // cod_pending is the database's name for an unpaid COD order.
+    paymentStatus: paymentMethod === "cod" ? "cod_pending" : "awaiting_payment",
+    fulfillmentStatus: paymentMethod === "cod" ? "awaiting_confirmation" : "unfulfilled",
+    clientFingerprint: fingerprint(config, context.clientIp),
+    lines: pricedOrder.lines,
+  };
+  const write = () => repo.createOrder(newOrder, { rateLimit: ORDER_RATE_LIMIT, windowSeconds: ORDER_RATE_WINDOW_SECONDS });
   let created;
   try {
-    created = await repo.createOrder(
-      {
-        reference: newReference("test"),
-        idempotencyKey,
-        requestHash,
-        accessTokenHash: sha256(token),
-        mode: "test",
-        currency: "PHP",
-        subtotalMinor: pricedOrder.subtotalMinor,
-        shippingMinor,
-        totalMinor,
-        usesSamplePrices: pricedOrder.usesSamplePrices,
-        customer: customer.customer,
-        paymentMethod,
-        paymentStatus: paymentMethod === "cod" ? "cod_pending" : "awaiting_payment",
-        fulfillmentStatus: paymentMethod === "cod" ? "awaiting_confirmation" : "unfulfilled",
-        clientFingerprint: fingerprint(config, context.clientIp),
-        lines: pricedOrder.lines,
-      },
-      { rateLimit: ORDER_RATE_LIMIT, windowSeconds: ORDER_RATE_WINDOW_SECONDS },
-    );
+    try {
+      created = await write();
+    } catch (error) {
+      // The write may have committed before the failure, or a simultaneous
+      // submission with the same key may have won. The key makes one more try
+      // safe: it finds that order instead of adding another.
+      log?.(`checkout: order write retried: ${(error as Error).message}`);
+      created = await write();
+    }
   } catch (error) {
     log?.(`checkout: order write failed: ${(error as Error).message}`);
-    return fail(503, "order_not_recorded", "Your order could not be recorded, so nothing was placed. Please try again.");
+    return fail(
+      503,
+      "order_not_confirmed",
+      "We could not confirm that your order was saved. Please try again here: it will not create a second order.",
+    );
   }
 
   if (created.kind === "rate_limited") {
@@ -235,7 +278,7 @@ export async function createOrder(
   }
 
   const order = created.order;
-  if (created.kind === "created") log?.(`checkout: recorded ${order.reference} (${paymentMethod}, test)`);
+  if (created.kind === "created") log?.(`checkout: recorded ${order.reference} (${paymentMethod}, ${mode})`);
 
   if (order.paymentMethod === "cod") {
     return {
@@ -291,11 +334,18 @@ export async function getOrderStatus(
     }
   }
 
+  // The order stands even if its items cannot be read right now.
+  const items = await repo.orderItems(order.id).catch((error: Error) => {
+    log?.(`checkout: items lookup failed for ${order.reference}: ${error.message}`);
+    return null;
+  });
+
   return {
     status: 200,
     body: {
       ok: true,
       reference: order.reference,
+      items,
       mode: order.mode,
       paymentMethod: order.paymentMethod,
       paymentStatus: order.paymentStatus,

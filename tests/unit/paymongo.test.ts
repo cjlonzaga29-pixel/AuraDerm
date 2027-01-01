@@ -118,10 +118,11 @@ describe("checkout configuration", () => {
     expect(resolveCheckoutConfig({ ...supa, CHECKOUT_MODE: "test" }).mode).toBe("test");
   });
 
-  it("never enables live mode", () => {
+  it("keeps live checkout closed while launch values are unconfirmed", () => {
     const config = resolveCheckoutConfig({ ...supa, CHECKOUT_MODE: "live" });
     expect(config.mode).toBe("disabled");
-    expect(config.issues[0]).toMatch(/Live checkout is not enabled/);
+    expect(config.issues[0]).toMatch(/Retail price not confirmed/);
+    expect(config.onlineEnabled).toBe(false);
   });
 
   it("refuses any Supabase project other than AuraDerm's", () => {
@@ -137,6 +138,6 @@ describe("checkout configuration", () => {
   });
 
   it("has no delivery pricing rule configured", () => {
-    expect(resolveCheckoutConfig({ ...supa, CHECKOUT_MODE: "test" }).shippingMinor).toBeNull();
+    expect(resolveCheckoutConfig({ ...supa, CHECKOUT_MODE: "test" }).delivery).toBeNull();
   });
 });

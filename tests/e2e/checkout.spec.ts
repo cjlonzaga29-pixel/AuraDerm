@@ -174,7 +174,7 @@ test.describe("buy now", () => {
   });
 });
 
-test.describe("test checkout without configuration", () => {
+test.describe("checkout without configuration", () => {
   test("bag checkout shows server totals, delivery not configured, and cannot submit", async ({ page }, testInfo) => {
     await page.goto(`/shop/${SHAMPOO}`);
     await page.getByRole("button", { name: /Increase quantity of/ }).click();
@@ -182,17 +182,17 @@ test.describe("test checkout without configuration", () => {
     await page.keyboard.press("Escape");
     await page.goto(`/shop/${SERUM}`);
     await page.getByRole("button", { name: "Add to bag" }).click();
-    await page.getByRole("dialog", { name: "Your Bag" }).getByRole("link", { name: "Go to test checkout" }).click();
+    await page.getByRole("dialog", { name: "Your Bag" }).getByRole("link", { name: "Go to checkout" }).click();
 
     await expect(page).toHaveURL(/\/checkout$/);
     // One status banner, before the form, says orders cannot be submitted.
     const banner = page.locator("#checkout-status");
-    await expect(banner.getByRole("heading", { name: "Checkout is not open yet" })).toBeVisible();
-    await expect(banner).toContainText("Orders cannot be submitted on this site yet.");
-    await expect(banner).toContainText("Delivery pricing is not configured yet");
+    await expect(banner.getByRole("heading", { name: "Ordering is not open yet" })).toBeVisible();
+    await expect(banner).toContainText("nothing you enter is sent or saved");
+    await expect(banner).toContainText("The delivery fee is not confirmed yet");
     await expect(page.getByTestId("checkout-subtotal")).toHaveText("₱3,897.00");
     await expect(page.getByTestId("checkout-total")).toHaveText("₱3,897.00");
-    await expect(page.getByTestId("checkout-delivery")).toHaveText("Not yet available");
+    await expect(page.getByTestId("checkout-delivery")).toHaveText("Not confirmed yet");
     await expect(page.locator("main")).not.toContainText(/\bFree\b/);
 
     // Every order line shows its catalog image, loaded and contained.
@@ -223,11 +223,11 @@ test.describe("test checkout without configuration", () => {
     await expect(page.getByLabel("Full name")).toBeEnabled();
     await expect(page.getByLabel("Full name")).toHaveAttribute("autocomplete", "name");
     await expect(page.getByLabel("Mobile number")).toHaveAttribute("inputmode", "tel");
-    await expect(page.getByRole("radio", { name: "Pay online (test)" })).toBeDisabled();
-    await expect(page.getByRole("radio", { name: "Cash on delivery (test)" })).toBeDisabled();
-    await expect(page.getByText("Unavailable while checkout is off.")).toHaveCount(2);
-    await expect(page.getByTestId("place-test-order")).toBeDisabled();
-    await expect(page.getByTestId("place-test-order")).toHaveText("Checkout unavailable");
+    await expect(page.getByText("Pay when your order is delivered.")).toBeVisible();
+    await expect(page.getByRole("radio")).toHaveCount(0);
+    await expect(page.locator("main")).not.toContainText(/PayMongo|pay online|e-wallet/i);
+    await expect(page.getByTestId("place-order")).toBeDisabled();
+    await expect(page.getByTestId("place-order")).toHaveText("Checkout unavailable");
     await expect(page.locator("main")).not.toContainText(/SUPABASE|PAYMONGO|GOOGLE_|COD_SHEET|script\.google|sk_test/);
 
     // Checkout chrome: its own header and compact footer, no marketing nav.
@@ -247,7 +247,7 @@ test.describe("test checkout without configuration", () => {
     await page.getByRole("button", { name: "Back to bag" }).click();
     const bag = page.getByRole("dialog", { name: "Your Bag" });
     await bag.getByRole("button", { name: /Increase quantity of Aura Derm Hair Fall Defense Scalp/ }).click();
-    await bag.getByRole("link", { name: "Go to test checkout" }).click();
+    await bag.getByRole("link", { name: "Go to checkout" }).click();
     await expect(bag).toBeHidden();
     await expect(page.getByTestId("checkout-subtotal")).toHaveText("₱5,196.00");
     await expect(page.getByLabel("Full name")).toHaveValue("Preview Name");
@@ -257,6 +257,10 @@ test.describe("test checkout without configuration", () => {
     await page.reload();
     await expect(page.getByTestId("checkout-subtotal")).toHaveText("₱5,196.00");
     await expect(page.getByLabel("Full name")).toHaveValue("");
+  });
+
+  test("the test checkout does not exist while test mode is off", async ({ request }) => {
+    expect((await request.get(`/checkout/test?buy=${SHAMPOO}&qty=1`)).status()).toBe(404);
   });
 
   test("other routes keep the full site footer", async ({ page }) => {
@@ -295,15 +299,19 @@ test.describe("COD order result (status API mocked in the browser)", () => {
           shippingMinor: null,
           currency: "PHP",
           storeNotified,
+          items: [{ name: "Aura Derm Hair Fall Defense Shampoo", quantity: 2, unitPriceMinor: 129900, lineTotalMinor: 259800 }],
         },
       }),
     );
     await page.goto("/checkout/result?ref=AD-T-ABCDEFGH&token=t");
     const result = page.getByTestId("order-result");
     await expect(result).toHaveAttribute("data-store-notified", "false");
-    await expect(result.getByRole("status")).toHaveText("Test order recorded");
-    await expect(result).toContainText("unpaid and awaiting confirmation");
-    await expect(result).toContainText("has not been updated yet. You don’t need to order again.");
+    await expect(result.getByRole("status")).toHaveText("Test order saved");
+    await expect(result).toContainText("Awaiting confirmation");
+    await expect(result).toContainText("Unpaid: pay on delivery");
+    await expect(result).toContainText("2 × Aura Derm Hair Fall Defense Shampoo");
+    await expect(result).toContainText("has not reached the store’s order list yet.");
+    await expect(result).toContainText("please don’t order again");
     await expect(result).toContainText("Total (before delivery)");
     await expect(result).not.toContainText(/Payment confirmed|\bFree\b/);
 
@@ -337,7 +345,7 @@ test.describe("checkout API guards", () => {
 
   test("orders, status, webhook and sync endpoints refuse to act without configuration", async ({ request }) => {
     const order = await request.post("/api/checkout/orders", {
-      data: { idempotencyKey: "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0", acknowledgeTestMode: true, paymentMethod: "cod", lines: [{ handle: SHAMPOO, quantity: 1 }], expectedSubtotalMinor: 129900, customer: {} },
+      data: { idempotencyKey: "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0", mode: "test", acknowledgeTestMode: true, paymentMethod: "cod", lines: [{ handle: SHAMPOO, quantity: 1 }], expectedSubtotalMinor: 129900, customer: {} },
     });
     expect(order.status()).toBe(503);
     expect(await order.json()).toMatchObject({ ok: false, error: "checkout_unavailable" });

@@ -18,7 +18,7 @@ import type { SheetJob } from "@/lib/server/repository";
 export type CodSheetPayload = {
   orderId: string;
   createdAt: string;
-  mode: "test";
+  mode: "test" | "live";
   orderStatus: string;
   paymentMethod: "cod";
   paymentStatus: string;
@@ -28,7 +28,7 @@ export type CodSheetPayload = {
   totalQuantity: number;
   currency: "PHP";
   subtotal: string;
-  /** null when no delivery pricing is configured: shown as unknown, never free. */
+  /** null (test orders only) when no delivery pricing is configured: shown as unknown, never free. */
   deliveryFee: string | null;
   total: string;
 };
@@ -59,12 +59,17 @@ export function localMobile(phone: string): string {
 
 export function buildCodPayload(job: SheetJob): CodSheetPayload {
   const { order } = job;
-  if (order.mode !== "test") throw new SheetsError("live orders are not supported");
+  if (order.paymentMethod !== "cod") throw new SheetsError("only cash-on-delivery orders go to the sheet");
+  // The reference, the mode and so the destination tab must agree.
+  if (!order.reference.startsWith(order.mode === "live" ? "AD-L-" : "AD-T-")) {
+    throw new SheetsError("order reference does not match its mode");
+  }
+  if (order.mode === "live" && order.shippingMinor === null) throw new SheetsError("live order without a delivery fee");
   const address = order.deliveryAddress;
   return {
     orderId: order.reference,
     createdAt: order.createdAt,
-    mode: "test",
+    mode: order.mode,
     orderStatus: order.fulfillmentStatus,
     paymentMethod: "cod",
     paymentStatus: order.paymentStatus,

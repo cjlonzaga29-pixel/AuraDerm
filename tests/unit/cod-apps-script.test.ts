@@ -132,6 +132,11 @@ function loadReceiver(options: { secret?: string | null; tab?: string } = {}) {
     Utilities: {
       Charset: { UTF_8: "UTF-8" },
       DigestAlgorithm: { SHA_256: "SHA_256" },
+      // Only the format the script uses, in its fixed UTC+8 zone.
+      formatDate: (date: Date, zone: string, format: string) => {
+        if (zone !== "Asia/Manila" || format !== "yyyy-MM-dd HH:mm") throw new Error("unexpected date format");
+        return new Date(date.getTime() + 8 * 3_600_000).toISOString().slice(0, 16).replace("T", " ");
+      },
       computeDigest: (_algorithm: string, value: string) =>
         Array.from(createHash("sha256").update(Buffer.from(value, "utf8")).digest(), (b) => (b > 127 ? b - 256 : b)),
       // Java-style signed bytes, as Apps Script returns them.
@@ -148,7 +153,8 @@ function loadReceiver(options: { secret?: string | null; tab?: string } = {}) {
   vm.runInContext(CODE, context, { filename: "Code.gs" });
   const receiver = context as unknown as Receiver;
   const tab = () => sheets.get(options.tab ?? "Test orders");
-  return { receiver, tab, errors, lock };
+  const liveTab = () => sheets.get("COD Orders");
+  return { receiver, tab, liveTab, sheets, errors, lock };
 }
 
 type Google = ReturnType<typeof loadReceiver>;
@@ -210,6 +216,14 @@ const PAYLOAD: CodSheetPayload = {
   subtotal: "3897.00",
   deliveryFee: null,
   total: "3897.00",
+};
+
+const LIVE: CodSheetPayload = {
+  ...PAYLOAD,
+  orderId: "AD-L-7K3M9Q2X",
+  mode: "live",
+  deliveryFee: "99.00",
+  total: "3996.00",
 };
 
 const nowSeconds = () => Math.floor(Date.now() / 1000);
@@ -299,8 +313,10 @@ describe("Apps Script receiver", () => {
     await expect(late.deliver({ ...PAYLOAD, orderId: "AD-T-ABCDEFGH" })).rejects.toThrow("refused the order: stale_request");
   });
 
-  it("rejects live orders, inconsistent totals, bad phones and oversized bodies", () => {
-    expect(post(google, signed({ ...PAYLOAD, mode: "live" }))).toEqual({ ok: false, error: "mode_not_allowed" });
+  it("rejects mismatched modes, inconsistent totals, bad phones and oversized bodies", () => {
+    for (const mode of ["live", "LIVE", "production", "", null, undefined]) {
+      expect(post(google, signed({ ...PAYLOAD, mode })), String(mode)).toEqual({ ok: false, error: "mode_not_allowed" });
+    }
     expect(post(google, signed({ ...PAYLOAD, orderId: "AD-L-7K3M9Q2X" }))).toEqual({ ok: false, error: "mode_not_allowed" });
     expect(post(google, signed({ ...PAYLOAD, total: "3000.00" }))).toEqual({ ok: false, error: "invalid_request" });
     expect(post(google, signed({ ...PAYLOAD, totalQuantity: 4 }))).toEqual({ ok: false, error: "invalid_request" });
@@ -344,8 +360,8 @@ describe("Apps Script receiver", () => {
 
     expect(post(google, { ...signed({ action: "lookup", orderId: PAYLOAD.orderId }), sig: "0".repeat(64) })).toEqual({ ok: false, error: "unauthorized" });
     expect(post(google, signed({ action: "lookup", orderId: "x" }))).toEqual({ ok: false, error: "invalid_request" });
-    // A lookup result is never accepted as a delivery acknowledgement.
-    expect(post(google, signed({ action: "lookup", orderId: "AD-L-7K3M9Q2X" }))).toEqual({ ok: false, error: "invalid_request" });
+    // A live ID is looked up on the live tab only.
+    expect(post(google, signed({ action: "lookup", orderId: LIVE.orderId })).rows).toEqual([]);
   });
 
   it("uses the configured tab name", async () => {
@@ -353,6 +369,65 @@ describe("Apps Script receiver", () => {
     client = new AppsScriptSheetsClient({ endpoint: EXEC, signingSecret: SECRET }, googleFetch(google, state));
     await client.deliver(PAYLOAD);
     expect(google.tab()!.cells).toHaveLength(2);
+  });
+});
+
+describe("live COD orders", () => {
+  it("go to their own tab with delivery columns; the test tab is untouched", async () => {
+    await client.deliver(PAYLOAD);
+    const testRows = structuredClone(google.tab()!.cells);
+    expect(await client.deliver(LIVE)).toEqual({ orderId: LIVE.orderId, result: "created", row: 2 });
+    const [header, row] = google.liveTab()!.cells;
+    expect(header).toEqual([
+      "Order ID", "Created At", "Customer", "Mobile", "Email", "Complete Address", "Delivery Notes", "Items",
+      "Total Quantity", "Subtotal", "Delivery Fee", "Total Due", "Payment Method", "Payment Status",
+      "Fulfillment Status", "Staff Status", "Staff Notes",
+    ]);
+    expect(row).toEqual([
+      "AD-L-7K3M9Q2X", "2026-10-23 16:00", "TEST Fictitious Customer", "09170000000", "test@example.invalid",
+      "'=HYPERLINK(\"http://evil\"), Brgy. +Test, Test City, Test Province, 0400", "'@leave at gate",
+      "2 × Hair Fall Defense Shampoo @ 1299.00; 1 × Scalp Balance Daily Shampoo @ 1299.00",
+      "3", "3897.00", "99.00", "3996.00", "Cash on delivery", "Unpaid", "Awaiting confirmation",
+    ]);
+    expect(google.liveTab()!.formats).toContainEqual({ row: 2, format: "@" });
+    expect(google.tab()!.cells).toEqual(testRows);
+  });
+
+  it("a replay adds no row and keeps staff edits", async () => {
+    await client.deliver(LIVE);
+    google.liveTab()!.cells[1][14] = "Out for delivery";
+    google.liveTab()!.cells[1][16] = "Call first";
+    const before = structuredClone(google.liveTab()!.cells);
+    const results = await Promise.all([client.deliver(LIVE), client.deliver(LIVE)]);
+    expect(results.map((x) => x.result)).toEqual(["duplicate", "duplicate"]);
+    expect(google.liveTab()!.cells).toEqual(before);
+    expect(post(google, signed({ action: "lookup", orderId: LIVE.orderId })).rows).toMatchObject([{ row: 2, staffFilled: true }]);
+  });
+
+  it("refuses a live order that is not new and unpaid, lacks a fee, or carries a test ID", () => {
+    expect(post(google, signed({ ...LIVE, paymentStatus: "paid" }))).toEqual({ ok: false, error: "invalid_request" });
+    expect(post(google, signed({ ...LIVE, orderStatus: "delivered" }))).toEqual({ ok: false, error: "invalid_request" });
+    expect(post(google, signed({ ...LIVE, deliveryFee: null, total: "3897.00" }))).toEqual({ ok: false, error: "invalid_request" });
+    expect(post(google, signed({ ...LIVE, orderId: PAYLOAD.orderId }))).toEqual({ ok: false, error: "mode_not_allowed" });
+    expect(google.sheets.size).toBe(0);
+  });
+
+  it("never lets the test tab setting point at the live tab, or writes under changed headings", async () => {
+    const clash = loadReceiver({ tab: "cod orders" });
+    expect(post(clash, signed(PAYLOAD))).toEqual({ ok: false, error: "server_error" });
+    expect(clash.sheets.size).toBe(0);
+
+    await client.deliver(LIVE);
+    google.liveTab()!.cells[0][5] = "Address";
+    expect(post(google, signed({ ...LIVE, orderId: "AD-L-ABCDEFGH" }))).toEqual({ ok: false, error: "server_error" });
+    expect(google.liveTab()!.cells).toHaveLength(2);
+  });
+
+  it("setup creates both tabs, and signed info reports the release without writing", () => {
+    expect(post(google, signed({ action: "info" }))).toEqual({ ok: true, result: "info", release: 2, modes: ["test", "live"] });
+    expect(google.sheets.size).toBe(0);
+    google.receiver.setupOrdersTab();
+    expect([...google.sheets.keys()]).toEqual(["Test orders", "COD Orders"]);
   });
 });
 
@@ -387,9 +462,12 @@ describe("server client", () => {
     });
   });
 
-  it("never builds a payload for a live order", () => {
-    const job = { jobId: 1, attempts: 1, order: { mode: "live" }, items: [] } as unknown as SheetJob;
-    expect(() => buildCodPayload(job)).toThrow("live orders are not supported");
+  it("never builds a payload when the mode, reference, method or fee disagree", () => {
+    const job = (order: object) => ({ jobId: 1, attempts: 1, order: { paymentMethod: "cod", ...order }, items: [] }) as unknown as SheetJob;
+    expect(() => buildCodPayload(job({ mode: "live", reference: "AD-T-ABCDEFGH", shippingMinor: 0 }))).toThrow("does not match its mode");
+    expect(() => buildCodPayload(job({ mode: "test", reference: "AD-L-ABCDEFGH" }))).toThrow("does not match its mode");
+    expect(() => buildCodPayload(job({ mode: "live", reference: "AD-L-ABCDEFGH", shippingMinor: null }))).toThrow("without a delivery fee");
+    expect(() => buildCodPayload(job({ mode: "live", reference: "AD-L-ABCDEFGH", paymentMethod: "online" }))).toThrow("only cash-on-delivery");
   });
 });
 
@@ -403,10 +481,12 @@ describe("checkout → outbox → Apps Script (mocked Google, in-memory database
   };
   const input = {
     idempotencyKey: "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0",
+    mode: "test",
     acknowledgeTestMode: true,
     paymentMethod: "cod",
     lines: [{ handle: "hair-fall-defense-shampoo", quantity: 2 }],
     expectedSubtotalMinor: 259800,
+    expectedTotalMinor: 259800,
     customer: {
       fullName: "TEST Fictitious Customer",
       phone: "0917 000 0000",
@@ -477,8 +557,11 @@ describe("configuration", () => {
         COD_SHEET_APPS_SCRIPT_URL: EXEC,
         COD_SHEET_SIGNING_SECRET: SECRET,
       }),
+      "live",
     );
-    expect(status).toMatchObject({ mode: "test", codAvailable: true, onlineAvailable: false });
+    expect(status).toEqual({
+      channel: "live", open: false, testPathAvailable: true, deliveryConfigured: false, deliveryByProvince: false,
+    });
     expect(JSON.stringify(status)).not.toMatch(/script\.google|AKfyc|signing-secret|COD_SHEET/);
   });
 });

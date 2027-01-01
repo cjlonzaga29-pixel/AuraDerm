@@ -169,7 +169,7 @@ describe("product questions & answers", () => {
 
 describe("homepage questions & answers", () => {
   const { items } = site.questions;
-  const answers = (mode: "test" | "disabled") =>
+  const answers = (mode: "live" | "test" | "disabled") =>
     items.map((q) => (typeof q.answer === "string" ? q.answer : q.answer[mode]));
   const byQuestion = (start: string) => items.find((q) => q.question.startsWith(start))!;
   const productSections = ["#ingredients", "#how-to-use", "#cautions"];
@@ -210,24 +210,27 @@ describe("homepage questions & answers", () => {
     expect(q.links?.[0].href).toBe("/shop/hair-fall-defense-scalp-vitamin-serum#how-to-use");
   });
 
-  it("ordering answer has a version per checkout mode; test mode is never a real order", () => {
+  it("ordering answer has a version per checkout mode; only live says yes", () => {
     const q = byQuestion("Can I place");
     expect(typeof q.answer).toBe("object");
     if (typeof q.answer === "string") return;
-    expect(q.answer.test).toMatch(/test mode/);
-    expect(q.answer.test).toMatch(/no real payment/);
-    expect(q.answer.disabled).toMatch(/not enabled/);
-    expect(q.answer.disabled).not.toMatch(/test/i);
+    expect(q.answer.live).toMatch(/^Yes\./);
+    expect(q.answer.live).toMatch(/cash on delivery/);
+    expect(q.answer.live).not.toMatch(/test|sample|online/i);
+    expect(q.answer.test).toMatch(/^Not yet\./);
+    expect(q.answer.disabled).toMatch(/^Not yet\./);
   });
 
   it("states prices are samples and packaging illustrative; key ingredients are not a full list", () => {
-    expect(byQuestion("Are these").answer).toMatch(/sample prices/);
-    expect(byQuestion("Are these").answer).toMatch(/illustrative/);
+    const prices = byQuestion("Are these").answer as Record<"live" | "test" | "disabled", string>;
+    for (const mode of ["test", "disabled"] as const) expect(prices[mode]).toMatch(/sample prices/);
+    expect(prices.live).not.toMatch(/sample|testing/);
+    for (const mode of ["live", "test", "disabled"] as const) expect(prices[mode]).toMatch(/illustrative/);
     expect(byQuestion("Where can I find").answer).toMatch(/not a complete ingredient list/);
   });
 
   it("adds no conditioner placement, reviews, shipping, results or diagnosis", () => {
-    for (const mode of ["test", "disabled"] as const) {
+    for (const mode of ["live", "test", "disabled"] as const) {
       const text = items.map((q) => q.question).concat(answers(mode)).join(" ");
       expect(text).not.toMatch(
         /roots|ends\b|lengths|INCI|review|rating|bestsell|shipping|refund|return|guarantee|results? in|\d+ (weeks|months)|diagnos|doctor|clinical/i,

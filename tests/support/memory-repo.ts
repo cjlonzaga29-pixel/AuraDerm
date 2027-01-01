@@ -18,12 +18,15 @@ export class MemoryOrderRepository implements OrderRepository {
   orders: Row[] = [];
   jobs: Job[] = [];
   events = new Map<string, EventRow>();
-  failNextCreate = false;
+  /** Number of create calls that fail before reaching the store. */
+  failCreates = 0;
+  /** The next create commits, then its response is lost. */
+  loseNextResponse = false;
   private seq = 0;
 
   async createOrder(order: NewOrder, limits: { rateLimit: number; windowSeconds: number }): Promise<CreateOrderResult> {
-    if (this.failNextCreate) {
-      this.failNextCreate = false;
+    if (this.failCreates > 0) {
+      this.failCreates -= 1;
       throw new Error("Order database unreachable (checkout_create_order): TypeError");
     }
     const existing = this.orders.find((o) => o.input.idempotencyKey === order.idempotencyKey);
@@ -56,6 +59,10 @@ export class MemoryOrderRepository implements OrderRepository {
     this.orders.push(row);
     if (order.paymentMethod === "cod") {
       this.jobs.push({ id: this.jobs.length + 1, orderId: row.id, status: "pending", attempts: 0, range: null, error: null });
+    }
+    if (this.loseNextResponse) {
+      this.loseNextResponse = false;
+      throw new Error("Order database unreachable (checkout_create_order): TimeoutError");
     }
     return { kind: "created", order: this.view(row) };
   }
@@ -124,6 +131,16 @@ export class MemoryOrderRepository implements OrderRepository {
   async orderStatus(reference: string, accessTokenHash: string) {
     const row = this.orders.find((o) => o.reference === reference && o.input.accessTokenHash === accessTokenHash);
     return row ? this.view(row) : null;
+  }
+
+  async orderItems(orderId: string) {
+    const row = this.orders.find((o) => o.id === orderId);
+    return (row?.input.lines ?? []).map((l) => ({
+      name: l.name,
+      quantity: l.quantity,
+      unitPriceMinor: l.unitPriceMinor,
+      lineTotalMinor: l.lineTotalMinor,
+    }));
   }
 
   async claimSheetJobs(limit: number): Promise<SheetJob[]> {

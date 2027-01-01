@@ -9,11 +9,11 @@ import { Ingredients } from "@/components/sections/Ingredients";
 import { Routine } from "@/components/sections/Routine";
 import { Questions } from "@/components/sections/Questions";
 import { Closing } from "@/components/sections/Closing";
-import { publicCheckoutStatus, resolveCheckoutConfig } from "@/lib/server/config";
+import { resolveCheckoutConfig } from "@/lib/server/config";
 
 export default function Home() {
   // Same availability check as /checkout, so the ordering answer matches it.
-  const checkoutMode = publicCheckoutStatus(resolveCheckoutConfig()).mode;
+  const checkoutMode = resolveCheckoutConfig().mode;
 
   return (
     <>

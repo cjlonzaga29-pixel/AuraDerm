@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { LegalPage, LegalSection } from "@/components/site/LegalPage";
+import { launchTerms } from "@/content/launch";
 import { resolveCheckoutConfig } from "@/lib/server/config";
 
 export const metadata: Metadata = {
@@ -8,24 +9,27 @@ export const metadata: Metadata = {
 };
 
 // Every statement here describes the code as built: the bag in localStorage
-// (context/CartContext), the test checkout (lib/server, docs/checkout-setup.md)
+// (context/CartContext), the checkout (lib/server, docs/checkout-setup.md)
 // and its server-only configuration. The checkout status line comes from the
 // same configuration the checkout page uses, so it cannot drift from it.
 export default function PrivacyPage() {
   const config = resolveCheckoutConfig();
-  const checkoutOn = config.mode === "test";
-  const onlineOn = checkoutOn && config.paymongo !== null;
+  const live = config.mode === "live";
+  const checkoutOn = config.mode !== "disabled";
+  const { contact } = launchTerms;
 
   return (
     <LegalPage
       title="Privacy Policy"
       draftNotice={
-        <>
-          <strong className="font-medium text-gold">Preview policy.</strong> This website is a design
-          preview of the AuraDerm Botanicals store. This policy describes how the site works today. It
-          will be completed with the business&rsquo;s registered details and a privacy contact, and
-          reviewed, before the store accepts real orders.
-        </>
+        live ? undefined : (
+          <>
+            <strong className="font-medium text-gold">Preview policy.</strong> This website is a design
+            preview of the AuraDerm Botanicals store. This policy describes how the site works today. It
+            will be completed with the business&rsquo;s registered details and a privacy contact, and
+            reviewed, before the store accepts real orders.
+          </>
+        )
       }
       intro={
         <p>
@@ -36,10 +40,15 @@ export default function PrivacyPage() {
       }
     >
       <LegalSection id="current-status" title="Checkout status on this website">
-        {checkoutOn ? (
+        {live ? (
           <p>
-            A <strong>test checkout</strong> is switched on. It records test orders only: prices are
-            sample prices, no real-money payment is taken and test orders are not sales. Please do not
+            <strong>Checkout is open for cash-on-delivery orders.</strong> The details you enter are used
+            to confirm and deliver your order. Online payment is not available.
+          </p>
+        ) : checkoutOn ? (
+          <p>
+            Real orders are not open yet. A separate <strong>test checkout</strong> is switched on. It records test orders only: prices are
+            sample prices, no payment is taken and test orders are not sales. Please do not
             enter details you do not want stored while the store is in testing.
           </p>
         ) : (
@@ -56,14 +65,14 @@ export default function PrivacyPage() {
           You can browse the website, read product information and use the bag without giving us any
           personal information. There are no accounts, sign-up forms or newsletter forms.
         </p>
-        <p>When checkout is switched on, placing an order asks for:</p>
+        <p>Placing an order, when checkout is open, asks for:</p>
         <ul>
           <li>the recipient&rsquo;s full name, a Philippine mobile number and an email address;</li>
           <li>
             a delivery address (house number and street, barangay, city or municipality, province and,
             optionally, postal code) and any delivery notes you add;
           </li>
-          <li>the products and quantities you are ordering, and whether you choose online payment or cash on delivery.</li>
+          <li>the products and quantities you are ordering. Payment is cash on delivery.</li>
         </ul>
       </LegalSection>
 
@@ -75,9 +84,10 @@ export default function PrivacyPage() {
           in your browser.
         </p>
         <p>
-          During an online test payment, the order reference is held briefly in your browser&rsquo;s
-          session storage so the bag can be emptied once payment is confirmed. It is removed when the
-          order page confirms payment, and your browser clears it when you close the tab.
+          While you place an order, your browser&rsquo;s session storage holds a random code and a one-way
+          coded form of the order, so that submitting again after an interruption does not create a second
+          order. It does not contain your details in readable form. It is removed once the order is
+          accepted, and your browser clears it when you close the tab.
         </p>
       </LegalSection>
 
@@ -90,10 +100,10 @@ export default function PrivacyPage() {
       </LegalSection>
 
       <LegalSection id="how-information-is-used" title="How information is used">
-        <p>Order information, when checkout is on, is used to:</p>
+        <p>Order information is used to:</p>
         <ul>
           <li>record the order and calculate its price on our server from the current catalog;</li>
-          <li>take online payment through our payment provider, or record a cash-on-delivery order;</li>
+          <li>record it as a cash-on-delivery order and confirm it with you;</li>
           <li>show you the status of your order on its confirmation page;</li>
           <li>prepare and arrange delivery of the order.</li>
         </ul>
@@ -118,16 +128,12 @@ export default function PrivacyPage() {
         <ul>
           <li>
             <strong>Supabase</strong> (order database) stores orders, including the details listed
-            above, and records of payment confirmations.{" "}
-            {checkoutOn ? "In use for test orders." : "Not in use while checkout is switched off."}
+            above.{" "}
+            {live ? "In use." : checkoutOn ? "In use for test orders." : "Not in use while checkout is switched off."}
           </li>
           <li>
-            <strong>PayMongo</strong> (online payments) runs the payment page for online orders. We send
-            it the order reference, the products, quantities and amounts; you enter payment details on
-            PayMongo&rsquo;s own page, under its own privacy policy, and we do not receive or store your
-            card or e-wallet details. Only PayMongo&rsquo;s test mode is supported, so no real-money
-            payment can be taken.{" "}
-            {onlineOn ? "Test mode is in use." : "Not in use on this website at present."}
+            <strong>PayMongo</strong> (online payments) is not in use: online payment is switched off and
+            no information is sent to it. This policy will be updated before that changes.
           </li>
           <li>
             <strong>Google Sheets</strong> (cash-on-delivery orders) receives a copy of each
@@ -135,7 +141,9 @@ export default function PrivacyPage() {
             notes, items, totals and status — through a Google Apps Script run by the store owner, in a
             private spreadsheet the owner controls, so the order can be confirmed and delivered.{" "}
             {checkoutOn && config.sheets
-              ? "In use for test orders."
+              ? live
+                ? "In use."
+                : "In use for test orders."
               : "Not in use on this website at present; any cash-on-delivery order stays in the order database."}
           </li>
         </ul>
@@ -164,24 +172,28 @@ export default function PrivacyPage() {
       <LegalSection id="retention" title="How long information is kept">
         <p>
           Your bag stays in your browser until you empty it or clear the site&rsquo;s data. Order records
-          are kept for as long as they are needed to complete, deliver and account for the order. A
-          specific retention period has not been set yet; it will be stated here before the store accepts
-          real orders. Order records are not deleted automatically at present.
+          are kept for as long as they are needed to complete, deliver and account for the order. No fixed
+          retention period has been set, and order records are not deleted automatically at present.
         </p>
       </LegalSection>
 
       <LegalSection id="your-requests" title="Requests about your information">
         <p>
           You may ask to know what information is held about you, to have it corrected, or to have it
-          deleted where it is no longer needed. A contact for these requests has not been published yet
-          and will be added to this page before the store accepts real orders. While checkout is switched
-          off, this website holds no personal information about visitors.
+          deleted where it is no longer needed.{" "}
+          {contact ? (
+            <>
+              Contact us at <a href={contact.href}>{contact.label}</a>.
+            </>
+          ) : (
+            "A contact for these requests has not been published yet and will be added to this page before the store accepts real orders."
+          )}
         </p>
       </LegalSection>
 
       <LegalSection id="changes" title="Changes to this policy">
         <p>
-          This policy will be updated as the store develops — in particular before live checkout opens.
+          This policy will be updated as the store develops, in particular before online payment opens.
           The date at the top of this page shows when it last changed. See also our{" "}
           <Link href="/terms">Terms &amp; Conditions</Link>.
         </p>

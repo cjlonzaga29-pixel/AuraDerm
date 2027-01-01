@@ -1,32 +1,42 @@
-# Test checkout: setup and operation
+# Checkout: setup and operation
 
-The storefront has a test-only checkout: server-priced orders stored in
-Supabase, PayMongo **sandbox** Hosted Checkout for online payment, and cash on
-delivery (COD) orders copied to the owner's private Google Sheet through a
-signed Apps Script web app (see `docs/cod-apps-script.md`). It is **off** until it
-is configured. Live payment and live COD are not implemented: sample prices
-are still active, and delivery pricing and store policies are not confirmed.
+Checkout is **cash on delivery (COD) only**. The server prices each order,
+stores it in Supabase, and copies it to the owner's private Google Sheet
+through a signed Apps Script web app (see `docs/cod-apps-script.md`).
 
-`site.commerce` stays `false`. The test checkout does not depend on it.
+| `CHECKOUT_MODE` | `/checkout` | `/checkout/test` |
+| --- | --- | --- |
+| `test` | Closed ("Ordering is not open yet"), links to the test path | Test orders, `AD-T-…`, sheet tab "Test orders" |
+| `live` | Real COD orders, `AD-L-…`, sheet tab "COD Orders" | Does not exist (404) |
+| unset or other | Closed | Does not exist (404) |
+
+`live` works only when all of these are true. If one is missing, checkout is
+closed; it never falls back to test.
+
+- every product in `content/site.ts` has a confirmed `priceMinor`;
+- `content/launch.ts` has the delivery rule, delivery terms, returns terms and
+  a store contact;
+- the database and the order sheet are both configured.
+
+**Online payment is switched off in code** (`ONLINE_PAYMENT_ENABLED` in
+`lib/server/config.ts`) in every mode: no PayMongo client is created, the
+order endpoint refuses `online`, and the webhook answers 503. The PayMongo
+code, database history and test-key-only rule are kept. `live` never enables
+PayMongo.
+
+`site.commerce` stays `false`. Checkout does not depend on it.
 
 ## How it behaves
 
 - The browser sends only product handles and quantities. The server reprices
   every line from `lib/catalog.ts`, rejects any client-supplied price field,
   unknown product, duplicate line or quantity outside 1–10, and refuses the
-  order if the subtotal differs from the quote the customer saw.
+  order if the subtotal or total differs from the quote the customer saw.
 - An order and its immutable item snapshots are written in one transaction
-  **before** any payment session exists. Each checkout attempt carries an
-  idempotency key, so a retried submission returns the same order.
-- Online: the order's reference is sent as the PayMongo `reference_number`,
-  and the session id is stored on the order. An order becomes `paid` only
-  when the server confirms it, either through a signature-verified
-  `checkout_session.payment.paid` webhook or through a server-side
-  `GET /v1/checkout_sessions/{id}` on the status page. Before marking the
-  order paid, the server re-reads the session from PayMongo and checks the
-  reference, test mode, amount and currency. Repeated webhook events are
-  deduplicated by event id. The success redirect alone never marks an order
-  paid.
+  **before** anything is sent to Google. Each checkout attempt carries an
+  idempotency key, so a double click, a retry or the same order submitted again
+  after a refresh returns the same order. The browser keeps the key for the tab
+  with a SHA-256 of the order, never the typed details.
 - COD: the order is recorded as `cod_pending` / `awaiting_confirmation`
   (unpaid). The same transaction queues a sheet sync job. The server delivers
   it as a signed request to the owner's Apps Script, and completes the job
@@ -34,11 +44,12 @@ are still active, and delivery pricing and store policies are not confirmed.
   unreachable or not configured, the order stays in the database, the job is
   retried with backoff, and the status page says the store's order list has
   not been updated yet.
-- The bag empties only after a COD order is durably recorded, or after an
-  online order from the bag is confirmed paid. Buy now never changes the bag.
-- No delivery pricing rule exists. Test orders are recorded with
-  `shipping_minor = null` ("not configured"), and the database refuses live
-  orders without a delivery price or with sample prices.
+- Accepted items leave the bag only after the order is durably recorded. Buy
+  now never changes the bag.
+- Delivery fees come from `content/launch.ts`: one fee for everywhere, or a fee
+  per list of provinces. An unlisted province is refused. While there is no
+  rule, test orders are recorded with `shipping_minor = null`, and the server
+  and database both refuse live orders.
 - Customer details never appear in logs. Logs carry order references and
   error kinds only.
 
@@ -50,11 +61,11 @@ same names.
 
 | Name | Purpose |
 | --- | --- |
-| `CHECKOUT_MODE` | `test` enables the test checkout. Unset or any other value disables it. `live` is refused. |
+| `CHECKOUT_MODE` | `test` or `live`; see the table at the top. Anything else closes checkout. |
 | `SITE_URL` | Public origin used for PayMongo success/cancel URLs, e.g. `https://<your-domain>`. Defaults to the request origin. |
 | `SUPABASE_URL` | Must be `https://brrydhnpwkfejehksdkn.supabase.co`. Any other project is refused. |
 | `SUPABASE_SERVICE_ROLE_KEY` | Service-role (or `sb_secret_…`) key. Server only. |
-| `PAYMONGO_SECRET_KEY` | **Test** secret key `sk_test_…`. Any other key disables online payment, and there is no fallback. |
+| `PAYMONGO_SECRET_KEY` | Not used while online payment is switched off. Only a **test** key `sk_test_…` is ever accepted. |
 | `PAYMONGO_WEBHOOK_SECRET` | Secret returned when the test webhook is created. |
 | `PAYMONGO_PAYMENT_METHOD_TYPES` | Optional comma list. Default: `qrph,card,gcash,paymaya`. Use only methods enabled on the account. |
 | `COD_SHEET_APPS_SCRIPT_URL` | The owner's Apps Script web app URL, ending in `/exec`. `/dev` is refused. |
@@ -76,7 +87,10 @@ supabase db push
 Before pushing, confirm the linked ref is `brrydhnpwkfejehksdkn`. Never link or
 push to any other project.
 
-## 2. PayMongo sandbox
+## 2. PayMongo sandbox (not in use)
+
+For reference only: none of this takes effect while `ONLINE_PAYMENT_ENABLED`
+is `false`.
 
 1. In the PayMongo dashboard, in **test mode**, copy the `sk_test_…` secret key
    into `PAYMONGO_SECRET_KEY`.
@@ -110,10 +124,11 @@ endpoint, which is once a day on the Hobby plan. You can also call
 ## Test-mode operation
 
 - References look like `AD-T-XXXXXXXX`. `T` marks test orders, and test rows
-  show `TEST` in the sheet. The Apps Script receiver accepts test orders only.
+  show `TEST` in the sheet's "Test orders" tab.
 - Test orders are never counted as sales (see below).
-- To switch checkout off, unset `CHECKOUT_MODE` or set it to anything other
-  than `test`.
+- For a check, use the name `TEST — DO NOT FULFILL`, an `example.invalid`
+  email and a dummy address.
+- To switch checkout off, unset `CHECKOUT_MODE` and redeploy.
 
 ## Sold counts (future)
 
@@ -123,15 +138,23 @@ That view counts units on **live** orders only, either paid online or COD
 collected/delivered, and excludes cancelled, refunded and returned orders.
 Test orders never count.
 
-## Required before live checkout
+## Opening real COD orders
 
-- Confirmed retail prices for every product, replacing the sample price
-  (₱1,299), and confirmed net contents.
-- A delivery pricing rule, and confirmed delivery, returns and refund
-  policies.
-- PayMongo account activation and live keys, plus a code change to support
-  live mode. This build refuses live keys.
-- A live tab or sheet decision for COD, code changes so the Apps Script and
-  the server accept live orders, and an owner process for confirming COD
-  orders.
-- A security review of the live configuration.
+1. Update the Apps Script to the current `Code.gs` and deploy it as a new
+   version, then check it (`docs/cod-apps-script.md`, "Updating the script").
+   Do this **first**: the older script refuses live orders, which would then
+   wait in the queue.
+2. Set each product's confirmed `priceMinor` in `content/site.ts`, and fill in
+   `content/launch.ts`, both from the owner's confirmed values only. Merge
+   through a pull request.
+3. Set `CHECKOUT_MODE=live` in Vercel (Production) and redeploy.
+4. Check that `/checkout` shows "Place COD order" with the right fee and total.
+
+To close ordering again, set `CHECKOUT_MODE` to `test` (or unset it) and
+redeploy. Orders already saved are still delivered to the sheet.
+
+Net contents (`size`) are not confirmed either. They do not block ordering;
+the shop simply does not show them.
+
+Online payment needs its own later change: PayMongo activation, live-key
+support and a security review.

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { AlertCircle, ChevronDown, FlaskConical, Info, Loader2 } from "lucide-react";
+import { AlertCircle, Banknote, ChevronDown, FlaskConical, Info, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -12,24 +12,25 @@ import { Textarea } from "@/components/ui/textarea";
 import { Separator } from "@/components/ui/separator";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { useCart } from "@/hooks/useCart";
 import { formatMoney } from "@/lib/money";
 import { getShopProduct } from "@/lib/catalog";
-import { validateCustomer, type CustomerField, type FieldErrors, type PaymentMethod } from "@/lib/checkout/customer";
+import { validateCustomer, type CustomerField, type FieldErrors } from "@/lib/checkout/customer";
+import { attemptKeyFor, clearAttempt } from "@/lib/checkout/attempt";
 import type { PricedLine } from "@/lib/checkout/pricing";
 
 export type PublicCheckoutStatus = {
-  mode: "test" | "disabled";
-  onlineAvailable: boolean;
-  codAvailable: boolean;
-  shippingConfigured: boolean;
-  issues: string[];
+  channel: "live" | "test";
+  open: boolean;
+  testPathAvailable: boolean;
+  deliveryConfigured: boolean;
+  deliveryByProvince: boolean;
 };
 
 type Quote = {
   lines: PricedLine[];
   subtotalMinor: number;
+  delivery: "unconfigured" | "needs_province" | "not_served" | "priced";
   shippingMinor: number | null;
   totalMinor: number;
   usesSamplePrices: boolean;
@@ -38,10 +39,6 @@ type Quote = {
 type QuoteState = { kind: "idle" } | { kind: "loading" } | { kind: "error"; message: string } | { kind: "ready"; quote: Quote };
 
 type SubmitError = { message: string; reference?: string };
-
-// Stored while a bag-sourced online payment is in progress, so the result page
-// clears the bag only once that order is confirmed paid.
-export const PENDING_BAG_ORDER_KEY = "auraderm_pending_bag_order";
 
 type FieldConfig = {
   name: CustomerField;
@@ -97,10 +94,28 @@ const controlClass =
 
 const noopSubscribe = () => () => {};
 
-const newKey = () =>
-  typeof crypto !== "undefined" && "randomUUID" in crypto
-    ? crypto.randomUUID()
-    : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
+// A lost response says nothing about the order, so the same attempt is sent
+// again before the customer is told anything; its key prevents a duplicate.
+const SEND_TRIES = 3;
+const SEND_RETRY_MS = 1200;
+
+async function sendOrder(payload: string): Promise<{ ok: boolean; body: Record<string, unknown> } | null> {
+  for (let attempt = 1; attempt <= SEND_TRIES; attempt++) {
+    if (attempt > 1) await new Promise((resolve) => setTimeout(resolve, SEND_RETRY_MS));
+    try {
+      const response = await fetch("/api/checkout/orders", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: payload,
+      });
+      const body = (await response.json()) as Record<string, unknown>;
+      return { ok: response.ok && body.ok === true, body };
+    } catch {
+      // No readable answer: try again.
+    }
+  }
+  return null;
+}
 
 export function CheckoutForm({
   status,
@@ -110,10 +125,11 @@ export function CheckoutForm({
   buyNow: { handle: string; quantity: number } | null;
 }) {
   const router = useRouter();
-  const { items, clearCart, openCart } = useCart();
+  const { items, removePurchased, openCart } = useCart();
   // The bag is restored from storage after hydration; until then it is unknown.
   const hydrated = useSyncExternalStore(noopSubscribe, () => true, () => false);
-  const enabled = status.mode === "test";
+  const enabled = status.open;
+  const test = status.channel === "test";
 
   const lines = useMemo(
     () => (buyNow ? [buyNow] : items.map((item) => ({ handle: item.handle, quantity: item.quantity }))),
@@ -136,11 +152,14 @@ export function CheckoutForm({
     notes: "",
   });
   const [errors, setErrors] = useState<FieldErrors>({});
-  const [method, setMethod] = useState<PaymentMethod>(status.onlineAvailable ? "online" : "cod");
+  // Sent with the quote only when the delivery fee depends on it.
+  const [quoteProvince, setQuoteProvince] = useState("");
   const [acknowledged, setAcknowledged] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<SubmitError | null>(null);
   const [summaryOpen, setSummaryOpen] = useState(false);
+  // Blocks a second click before the disabled state has rendered.
+  const sending = useRef(false);
   const attempt = useRef<{ signature: string; key: string } | null>(null);
   // Element to focus once the form is interactive again (the fieldset is
   // disabled while submitting, so focus waits for that to lift).
@@ -157,7 +176,7 @@ export function CheckoutForm({
       const response = await fetch("/api/checkout/quote", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ lines: parsed }),
+        body: JSON.stringify(quoteProvince ? { lines: parsed, province: quoteProvince } : { lines: parsed }),
       });
       const body = await response.json();
       if (!response.ok || !body.ok) {
@@ -168,7 +187,7 @@ export function CheckoutForm({
     } catch {
       setQuote({ kind: "error", message: "Your order summary could not be loaded. Check your connection and try again." });
     }
-  }, [linesKey]);
+  }, [linesKey, quoteProvince]);
 
   useEffect(() => {
     // Fetching the server quote is the external sync this effect exists for.
@@ -201,7 +220,9 @@ export function CheckoutForm({
     },
   });
 
-  const canSubmit = enabled && quote.kind === "ready" && acknowledged && !submitting && (method === "cod" || status.onlineAvailable);
+  // A real order needs its final amount, delivery included, before it is placed.
+  const amountKnown = quote.kind === "ready" && (test || quote.quote.delivery === "priced");
+  const canSubmit = enabled && amountKnown && (!test || acknowledged) && !submitting;
 
   const focusFirstError = (fieldErrors: FieldErrors) => {
     const first = FIELD_ORDER.find((name) => fieldErrors[name]);
@@ -210,7 +231,7 @@ export function CheckoutForm({
 
   const onSubmit = async (event: FormEvent) => {
     event.preventDefault();
-    if (!canSubmit || quote.kind !== "ready") return;
+    if (!canSubmit || quote.kind !== "ready" || sending.current) return;
     setSubmitError(null);
 
     const check = validateCustomer(customerPayload());
@@ -220,76 +241,59 @@ export function CheckoutForm({
       return;
     }
 
-    // The same attempt (same items, details and method) reuses its key, so a
-    // retry after a lost response cannot create a second order.
-    const customer = customerPayload();
-    const signature = JSON.stringify([linesKey, customer, method]);
-    if (attempt.current?.signature !== signature) attempt.current = { signature, key: newKey() };
-
+    sending.current = true;
     setSubmitting(true);
-    try {
-      const response = await fetch("/api/checkout/orders", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          idempotencyKey: attempt.current.key,
-          acknowledgeTestMode: true,
-          paymentMethod: method,
-          lines,
-          expectedSubtotalMinor: quote.quote.subtotalMinor,
-          customer,
-        }),
-      });
-      let body: Record<string, unknown> = {};
-      try {
-        body = await response.json();
-      } catch {
-        // Fall through to the generic message.
-      }
-
-      if (!response.ok || body.ok !== true) {
-        const fieldErrors = body.error === "invalid_customer" && body.fieldErrors ? (body.fieldErrors as FieldErrors) : null;
-        if (fieldErrors) {
-          setErrors(fieldErrors);
-          focusFirstError(fieldErrors);
-        } else {
-          pendingFocus.current = "checkout-error";
-        }
-        if (body.error === "price_changed") void loadQuote();
-        setSubmitError({
-          message: typeof body.message === "string" ? body.message : "Your order could not be placed. Please try again.",
-          reference: typeof body.reference === "string" ? body.reference : undefined,
-        });
-        setSubmitting(false);
-        return;
-      }
-
-      const reference = String(body.reference);
-      const token = String(body.token);
-      const resultUrl = `/checkout/result?${new URLSearchParams({ ref: reference, token })}`;
-
-      if (body.next === "redirect" && typeof body.checkoutUrl === "string") {
-        // Bag stays as it is until payment is confirmed on the result page.
-        if (!buyNow) {
-          try {
-            sessionStorage.setItem(PENDING_BAG_ORDER_KEY, reference);
-          } catch {
-            // Without storage the bag is simply kept.
-          }
-        }
-        window.location.assign(body.checkoutUrl);
-        return;
-      }
-
-      // A COD order is durably recorded at this point: the bag it came from
-      // can be emptied. Buy now never touches the bag.
-      if (!buyNow && method === "cod") clearCart();
-      router.push(resultUrl);
-    } catch {
-      pendingFocus.current = "checkout-error";
-      setSubmitError({ message: "We could not reach the store. Nothing was placed; please try again." });
-      setSubmitting(false);
+    // The same attempt (same items and details) reuses its key, also after a
+    // refresh, so submitting again cannot create a second order.
+    const signature = JSON.stringify([status.channel, linesKey, check.customer]);
+    if (attempt.current?.signature !== signature) {
+      attempt.current = { signature, key: await attemptKeyFor(signature) };
     }
+
+    const sent = await sendOrder(
+      JSON.stringify({
+        idempotencyKey: attempt.current.key,
+        mode: status.channel,
+        ...(test ? { acknowledgeTestMode: true } : {}),
+        paymentMethod: "cod",
+        lines,
+        expectedSubtotalMinor: quote.quote.subtotalMinor,
+        expectedTotalMinor: quote.quote.totalMinor,
+        customer: customerPayload(),
+      }),
+    );
+
+    if (!sent?.ok) {
+      const body = sent?.body ?? {};
+      const fieldErrors = body.error === "invalid_customer" && body.fieldErrors ? (body.fieldErrors as FieldErrors) : null;
+      if (fieldErrors) {
+        setErrors(fieldErrors);
+        focusFirstError(fieldErrors);
+      } else {
+        pendingFocus.current = "checkout-error";
+      }
+      if (body.error === "price_changed") {
+        if (status.deliveryByProvince && values.province !== quoteProvince) setQuoteProvince(values.province);
+        else void loadQuote();
+      }
+      setSubmitError({
+        message: !sent
+          ? "We could not confirm whether your order was saved. Check your connection, then try again here: it will not create a second order."
+          : typeof body.message === "string"
+            ? body.message
+            : "Your order could not be placed. Please try again.",
+        reference: typeof body.reference === "string" ? body.reference : undefined,
+      });
+      sending.current = false;
+      setSubmitting(false);
+      return;
+    }
+
+    // The order is durably recorded at this point: what was bought leaves the
+    // bag it came from. Buy now never touches the bag.
+    clearAttempt();
+    if (!buyNow) removePurchased(lines);
+    router.push(`/checkout/result?${new URLSearchParams({ ref: String(sent.body.reference), token: String(sent.body.token) })}`);
   };
 
   if (!buyNow && !hydrated) {
@@ -300,6 +304,16 @@ export function CheckoutForm({
           Loading your bag…
         </p>
       </div>
+    );
+  }
+
+  // Once the order is accepted the bag empties before the next page shows.
+  if (!buyNow && items.length === 0 && submitting) {
+    return (
+      <p role="status" className="flex items-center gap-2 font-sans text-base text-sage-muted">
+        <Loader2 className="size-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+        Opening your order confirmation…
+      </p>
     );
   }
 
@@ -315,28 +329,32 @@ export function CheckoutForm({
   }
 
   const ready = quote.kind === "ready" ? quote.quote : null;
-  const totalLabel = ready && ready.shippingMinor === null ? "Total (before delivery)" : "Total";
   const actionNote = !enabled
-    ? "Orders can’t be submitted while checkout is off."
-    : !acknowledged
+    ? "Orders can’t be submitted yet."
+    : test && !acknowledged
       ? "Tick the test-order confirmation to continue."
-      : null;
+      : ready?.delivery === "needs_province"
+        ? "Enter your province to see the delivery fee and total."
+        : ready?.delivery === "not_served"
+          ? "We don’t deliver to this province yet."
+          : null;
+  const actionLabel = test ? "Place test COD order" : "Place COD order";
 
   return (
     <div className="flex flex-col gap-6 lg:gap-8">
-      <StatusBanner status={status} />
+      {test || !enabled ? <StatusBanner status={status} buyNow={buyNow} /> : null}
 
       <form
         onSubmit={onSubmit}
         noValidate
-        aria-describedby="checkout-status"
+        aria-describedby={test || !enabled ? "checkout-status" : undefined}
         className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] lg:items-start lg:gap-10"
       >
         {/* One continuous ivory surface: groups are separated by space and
             hairlines, never nested cards. */}
         <div className="order-2 rounded-xl border border-(--co-line) bg-(--co-ivory) p-5 text-(--co-ink) shadow-(--co-shadow) sm:p-8 lg:order-none lg:p-10">
           <fieldset disabled={submitting} className="m-0 flex min-w-0 flex-col gap-8 border-0 p-0">
-            <legend className="sr-only">Contact, delivery and payment details</legend>
+            <legend className="sr-only">Contact and delivery details</legend>
             <p className="font-sans text-base text-(--co-ink-muted)">All fields are required unless marked optional.</p>
 
             <FormGroup id="contact" title="Contact">
@@ -349,7 +367,18 @@ export function CheckoutForm({
 
             <FormGroup id="delivery" title="Delivery address">
               {ADDRESS_FIELDS.map((field) => (
-                <TextField key={field.name} field={field} value={values[field.name]} error={errors[field.name]} onChange={update} />
+                <TextField
+                  key={field.name}
+                  field={field}
+                  value={values[field.name]}
+                  error={errors[field.name]}
+                  onChange={update}
+                  onBlur={
+                    field.name === "province" && status.deliveryByProvince
+                      ? () => setQuoteProvince(values.province.trim())
+                      : undefined
+                  }
+                />
               ))}
               <div className="flex flex-col gap-2 sm:col-span-2">
                 <Label htmlFor="checkout-notes" className="font-sans text-base font-normal text-(--co-ink-muted)">
@@ -377,36 +406,15 @@ export function CheckoutForm({
               <h2 id="payment-heading" className="font-heading text-2xl font-medium text-(--co-ink)">
                 Payment
               </h2>
-              <RadioGroup
-                value={enabled ? method : ""}
-                onValueChange={(value) => setMethod(value as PaymentMethod)}
-                aria-labelledby="payment-heading"
-              >
-                <PaymentOption
-                  value="online"
-                  title="Pay online (test)"
-                  description={
-                    status.onlineAvailable
-                      ? "Card, e-wallet or QR Ph through PayMongo’s test checkout. You will be redirected to PayMongo."
-                      : enabled
-                        ? "Unavailable: online test payment is not set up right now."
-                        : "Unavailable while checkout is off."
-                  }
-                  disabled={!status.onlineAvailable}
-                />
-                <PaymentOption
-                  value="cod"
-                  title="Cash on delivery (test)"
-                  description={
-                    status.codAvailable
-                      ? "Recorded as unpaid and awaiting confirmation. Nothing will be delivered for a test order."
-                      : "Unavailable while checkout is off."
-                  }
-                  disabled={!status.codAvailable}
-                />
-              </RadioGroup>
+              <div className="flex items-start gap-3 rounded-lg border border-(--co-focus) bg-(--co-selected) p-4 font-sans">
+                <Banknote className="mt-0.5 size-5 shrink-0 text-(--co-focus)" aria-hidden="true" />
+                <div className="flex flex-col gap-1">
+                  <p className="text-base font-medium text-(--co-ink)">Cash on delivery</p>
+                  <p className="text-base leading-relaxed text-(--co-ink-muted)">Pay when your order is delivered.</p>
+                </div>
+              </div>
 
-              {enabled ? (
+              {enabled && test ? (
                 <div className="flex items-start gap-3 pt-2">
                   <Checkbox
                     id="checkout-ack"
@@ -415,8 +423,8 @@ export function CheckoutForm({
                     className="mt-0.5 size-5 border-(--co-field-border) bg-(--co-field) transition-[background-color,border-color] duration-150 focus-visible:border-(--co-focus) focus-visible:ring-(--co-focus)/30 data-[state=checked]:border-(--co-focus) data-[state=checked]:bg-(--co-focus) data-[state=checked]:text-(--co-ivory) motion-reduce:transition-none"
                   />
                   <Label htmlFor="checkout-ack" className="block font-sans text-base leading-relaxed font-normal text-(--co-ink)">
-                    I understand this is a test order with sample prices: it will not be fulfilled and no real payment
-                    is taken.
+                    I understand this is a test order with sample prices: it will not be delivered and nothing
+                    is charged.
                   </Label>
                 </div>
               ) : null}
@@ -466,7 +474,7 @@ export function CheckoutForm({
           <div className="order-3 flex flex-col gap-4 max-lg:rounded-xl max-lg:border max-lg:border-hairline max-lg:bg-forest-panel max-lg:p-5 lg:order-none lg:border-t lg:border-hairline lg:pt-6">
             {ready ? (
               <p className="flex items-baseline justify-between gap-4 font-sans text-cream lg:hidden">
-                <span className="text-base">{totalLabel}</span>
+                <span className="text-base">{totalLabel(ready)}</span>
                 <span className="text-xl font-medium tabular-nums">{formatMoney(ready.totalMinor)}</span>
               </p>
             ) : null}
@@ -495,21 +503,19 @@ export function CheckoutForm({
               className="h-12 w-full justify-center gap-2 text-base duration-150 disabled:border disabled:border-glass-border disabled:bg-glass-inset disabled:text-sage-muted disabled:opacity-100 motion-reduce:transition-none"
               disabled={!canSubmit}
               aria-describedby={actionNote ? "checkout-action-note" : undefined}
-              data-testid="place-test-order"
+              data-testid="place-order"
             >
               {submitting ? (
                 <>
                   <Loader2 className="size-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
-                  {method === "online" ? "Opening test payment…" : "Placing test order…"}
+                  Placing your order…
                 </>
               ) : !enabled ? (
                 "Checkout unavailable"
               ) : submitError ? (
                 "Try again"
-              ) : method === "online" ? (
-                "Continue to test payment"
               ) : (
-                "Place test order"
+                actionLabel
               )}
             </Button>
             {actionNote ? (
@@ -540,10 +546,13 @@ export function CheckoutForm({
   );
 }
 
-// One banner for the server-derived state: off, test, and delivery pricing.
-function StatusBanner({ status }: { status: PublicCheckoutStatus }) {
-  const enabled = status.mode === "test";
-  const Icon = enabled ? FlaskConical : Info;
+const totalLabel = (quote: Quote) => (quote.shippingMinor === null ? "Total (before delivery)" : "Total");
+
+// Shown on the test path, and on /checkout while real ordering is closed.
+function StatusBanner({ status, buyNow }: { status: PublicCheckoutStatus; buyNow: { handle: string; quantity: number } | null }) {
+  const test = status.channel === "test";
+  const Icon = test ? FlaskConical : Info;
+  const testHref = `/checkout/test${buyNow ? `?${new URLSearchParams({ buy: buyNow.handle, qty: String(buyNow.quantity) })}` : ""}`;
   return (
     <section
       id="checkout-status"
@@ -553,19 +562,26 @@ function StatusBanner({ status }: { status: PublicCheckoutStatus }) {
       <Icon className="mt-0.5 size-5 shrink-0 text-gold" aria-hidden="true" />
       <div className="flex flex-col gap-1.5">
         <h2 id="checkout-status-heading" className="text-base font-medium text-cream">
-          {enabled ? "Test checkout: sample prices, no real charge" : "Checkout is not open yet"}
+          {test ? "Test checkout: not a real order" : "Ordering is not open yet"}
         </h2>
         <p className="text-base leading-relaxed text-sage-muted">
-          {enabled
-            ? "Prices are sample prices for testing. No real money is charged and no order is fulfilled: online payment uses PayMongo’s test environment, and cash-on-delivery test orders are recorded for review only."
-            : "Orders cannot be submitted on this site yet. You can review your items and the form, but nothing you enter is sent or saved."}
+          {test
+            ? "For trying out the ordering process only. Prices are samples, nothing is delivered and nothing is charged. Test orders are saved and kept apart from real ones."
+            : "You can review your items and the form, but nothing you enter is sent or saved."}
         </p>
-        {enabled && !status.onlineAvailable ? (
-          <p className="text-base leading-relaxed text-sage-muted">Online test payment is not available right now.</p>
-        ) : null}
-        {!status.shippingConfigured ? (
+        {!status.deliveryConfigured ? (
           <p className="text-base leading-relaxed text-sage-muted">
-            Delivery pricing is not configured yet, so totals are shown before delivery.
+            The delivery fee is not confirmed yet, so totals are shown before delivery.
+          </p>
+        ) : null}
+        {status.testPathAvailable ? (
+          <p>
+            <Link
+              href={testHref}
+              className="inline-flex min-h-11 items-center rounded-sm text-base text-cream underline decoration-gold/60 underline-offset-4 transition-colors duration-150 hover:text-gold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              Open the test checkout
+            </Link>
           </p>
         ) : null}
       </div>
@@ -589,11 +605,13 @@ function TextField({
   value,
   error,
   onChange,
+  onBlur,
 }: {
   field: FieldConfig;
   value: string;
   error?: string;
   onChange: (field: CustomerField, value: string) => void;
+  onBlur?: () => void;
 }) {
   const id = fieldId(field.name);
   const describedBy = [field.hint ? `${id}-hint` : null, error ? `${id}-error` : null].filter(Boolean).join(" ");
@@ -611,6 +629,7 @@ function TextField({
         autoComplete={field.autoComplete}
         value={value}
         onChange={(e) => onChange(field.name, e.target.value)}
+        onBlur={onBlur}
         aria-invalid={error ? true : undefined}
         aria-describedby={describedBy || undefined}
         required={!field.optional}
@@ -636,48 +655,12 @@ function FieldError({ id, message }: { id: string; message?: string }) {
   );
 }
 
-function PaymentOption({
-  value,
-  title,
-  description,
-  disabled,
-}: {
-  value: PaymentMethod;
-  title: string;
-  description: string;
-  disabled: boolean;
-}) {
-  const id = `payment-${value}`;
-  // The whole card is the label, so it is one click target; the radio keeps
-  // its own name (the title) and the reason is its description.
-  return (
-    <label
-      htmlFor={id}
-      className={`flex items-start gap-3 rounded-lg border p-4 transition-[border-color,background-color] duration-180 motion-reduce:transition-none ${
-        disabled
-          ? "cursor-not-allowed border-dashed border-(--co-field-border)/60 bg-transparent"
-          : "cursor-pointer border-(--co-line) bg-(--co-field) hover:border-(--co-field-border) has-data-[state=checked]:border-(--co-focus) has-data-[state=checked]:bg-(--co-selected)"
-      }`}
-    >
-      <RadioGroupItem
-        id={id}
-        value={value}
-        disabled={disabled}
-        aria-labelledby={`${id}-title`}
-        aria-describedby={`${id}-description`}
-        className="mt-1 size-4.5 border-(--co-field-border) bg-(--co-field) text-(--co-focus) focus-visible:border-(--co-focus) focus-visible:ring-(--co-focus)/30 data-[state=checked]:border-(--co-focus)"
-      />
-      <span className="flex flex-col gap-1 font-sans">
-        <span id={`${id}-title`} className={`text-base font-medium ${disabled ? "text-(--co-ink-muted)" : "text-(--co-ink)"}`}>
-          {title}
-        </span>
-        <span id={`${id}-description`} className="text-base leading-relaxed text-(--co-ink-muted)">
-          {description}
-        </span>
-      </span>
-    </label>
-  );
-}
+const DELIVERY_LABEL: Record<Quote["delivery"], string> = {
+  unconfigured: "Not confirmed yet",
+  needs_province: "Enter your province",
+  not_served: "Not available",
+  priced: "",
+};
 
 function OrderSummary({ state, onRetry }: { state: QuoteState; onRetry: () => void }) {
   if (state.kind === "loading" || state.kind === "idle") {
@@ -730,11 +713,11 @@ function OrderSummary({ state, onRetry }: { state: QuoteState; onRetry: () => vo
         <div className="flex justify-between gap-4">
           <dt className="text-sage-muted">Delivery</dt>
           <dd className="text-right text-sage-muted" data-testid="checkout-delivery">
-            {quote.shippingMinor === null ? "Not yet available" : formatMoney(quote.shippingMinor)}
+            {quote.shippingMinor === null ? DELIVERY_LABEL[quote.delivery] : formatMoney(quote.shippingMinor)}
           </dd>
         </div>
         <div className="mt-1 flex items-baseline justify-between gap-4 border-t border-hairline pt-3">
-          <dt className="text-cream">{quote.shippingMinor === null ? "Total (before delivery)" : "Total"}</dt>
+          <dt className="text-cream">{totalLabel(quote)}</dt>
           <dd className="text-xl font-medium text-cream tabular-nums" data-testid="checkout-total">
             {formatMoney(quote.totalMinor)}
           </dd>

@@ -37,6 +37,7 @@ test.describe("footer and legal pages P4-P17", () => {
     await expect(footer).toContainText("illustrative packaging");
     await expect(footer).toContainText("samples for testing");
     await expect(footer.getByText(/Design preview/)).toHaveCount(1);
+    await expect(footer).toContainText("Ordering is not open yet.");
     await expect(footer).toContainText(`© ${new Date().getFullYear()} AuraDerm Botanicals`);
     // No invented contact or social links while site.social is empty.
     await expect(footer.locator('a[href^="mailto:"], a[href^="tel:"], a[href^="http"]')).toHaveCount(0);

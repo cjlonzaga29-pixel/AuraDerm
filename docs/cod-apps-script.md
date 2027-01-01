@@ -15,17 +15,24 @@ retried.
 Source: `apps-script/cod-orders/Code.gs` and `apps-script/cod-orders/appsscript.json`.
 Server side: `lib/server/sheets.ts` and `processSheetOutbox` in `lib/server/checkout.ts`.
 
-Only **test** orders are accepted, at both ends. Live COD needs code changes
-here and on the server, plus the items under "Required before live checkout"
-in `docs/checkout-setup.md`.
+Test and real orders never share a tab. The mode and the order ID prefix must
+agree, and together they pick the destination; anything else is refused.
+
+| Mode | Order ID | Tab |
+| --- | --- | --- |
+| `test` | `AD-T-…` | `Test orders` (or the `ORDERS_TAB` property) |
+| `live` | `AD-L-…` | `COD Orders` (fixed name) |
+
+The script accepts live orders, but the server sends one only when real
+ordering is open (see `docs/checkout-setup.md`).
 
 ## 1. The sheet
 
 1. Use the owner's own sheet, and keep its sharing set to **Restricted**.
    Nobody needs to be added: the script runs as the owner.
-2. The script creates a tab named **`Test orders`** on first use, or you can
-   run `setupOrdersTab` once (step 2.6). To use a different tab name, set the
-   `ORDERS_TAB` script property.
+2. The script creates the tabs **`Test orders`** and **`COD Orders`** on first
+   use, or you can run `setupOrdersTab` once (step 2.6). Existing tabs and rows
+   are left as they are. Don't create `COD Orders` by hand.
 
 ## 2. The script (bound to the sheet)
 
@@ -42,7 +49,7 @@ in `docs/checkout-setup.md`.
    add `ORDERS_TAB`.
 6. In the editor, select `setupOrdersTab` and click **Run**. Google asks for
    authorization the first time. Review it and allow it **with the owner's
-   account**. The tab and its header row appear.
+   account**. Both tabs and their header rows appear.
 
 ## 3. Deploy as a web app
 
@@ -91,7 +98,7 @@ The request body is JSON:
 - The receiver checks the signature with a constant-time comparison, then
   checks that `ts` is at most 300 s old and at most 60 s in the future. Only
   then does it parse and validate the payload: sizes, field lengths,
-  `AD-T-…` order ID, test mode, PH mobile format, quantities 1–10, and
+  order ID and mode that agree, PH mobile format, quantities 1–10, and
   integer-cent arithmetic for line totals, subtotal and total.
 - Inside a script lock, it looks the order ID up in column A. If the ID is
   already there, it replies `duplicate` and writes nothing. Edits and the
@@ -102,11 +109,13 @@ The request body is JSON:
   `not_configured` and `server_error`. Errors never include order details.
 
 A payload of `{"action":"lookup","orderId":"AD-T-…"}`, signed the same way,
-writes nothing. It answers
+writes nothing (`AD-L-…` IDs are looked up in `COD Orders`). It answers
 `{"ok":true,"orderId":…,"result":"lookup","rows":[{"row":N,"digest":"<sha256>","staffFilled":bool}]}`.
 Use it to confirm that exactly one row holds an order, and that a replay
 left that row unchanged (same digest). The reply contains no customer
-details. The server never treats a lookup reply as a delivery.
+details. The server never treats a lookup reply as a delivery. A signed
+`{"action":"info"}` answers with the script's release number (currently `2`)
+and accepted modes.
 
 Apps Script always answers HTTP 200, via a redirect to
 `script.googleusercontent.com`. The server therefore:
@@ -123,7 +132,20 @@ stays queued with backoff (30 s, doubling, up to 1 hour, at most 20 attempts).
 Because the receiver deduplicates by order ID, retrying after an uncertain
 failure is always safe.
 
-## Sheet columns
+## Sheet columns: COD Orders
+
+Order ID, Created At (Manila time), Customer, Mobile, Email, Complete Address,
+Delivery Notes, Items, Total Quantity, Subtotal, Delivery Fee, Total Due,
+Payment Method, Payment Status, Fulfillment Status, Staff Status, Staff Notes.
+
+A new row says `Unpaid` and `Awaiting confirmation`. Staff may edit any cell
+after that: a retry never rewrites a row. Add extra columns to the right of
+Staff Notes. **Don't rename, move or delete the first 15 columns**: the script
+then refuses new orders, which wait in the server's queue, rather than put an
+address under the wrong heading. Changes in the sheet are not sent back to the
+database.
+
+## Sheet columns: Test orders
 
 | # | Column | Notes |
 | --- | --- | --- |
@@ -158,6 +180,19 @@ leading apostrophe, so it stays literal even if the format is changed later.
 No card data, payment tokens, client fingerprints, access tokens or other
 internal fields are sent.
 
+## Updating the script
+
+Release 2 adds the `COD Orders` tab. To install it:
+
+1. In the sheet, open **Extensions → Apps Script**. Replace everything in
+   `Code.gs` with `apps-script/cod-orders/Code.gs` and save. Leave the script
+   properties as they are.
+2. Run `setupOrdersTab` once. `COD Orders` appears; `Test orders` is unchanged.
+3. **Deploy → Manage deployments → Edit → Version: New version → Deploy.** Not
+   "New deployment", which would change the URL.
+4. Place one order on `/checkout/test` and check that it arrives in
+   `Test orders` only.
+
 ## Retries
 
 - After each COD order, the server tries to deliver queued jobs in the
@@ -175,7 +210,7 @@ internal fields are sent.
 
 With the variables set and a deployment that includes them:
 
-1. With `CHECKOUT_MODE=test`, place **one** COD order using clearly
+1. With `CHECKOUT_MODE=test`, place **one** order on `/checkout/test` using clearly
    fictitious details (name `TEST …`, an `example.invalid` email, a dummy
    address). It appears as one row marked `TEST`, and the status page says
    the store has received it.

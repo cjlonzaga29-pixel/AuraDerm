@@ -450,7 +450,7 @@ test.describe("shop", () => {
     expect(storage).toEqual({ cart: saved, unrelated: "keep-me" });
   });
 
-  test("sample-priced bag: add, quantity, second product, remove, empty, persist; test checkout only", async ({
+  test("sample-priced bag: add, quantity, second product, remove, empty, persist; checkout link only", async ({
     page,
   }) => {
     await page.goto("/shop/hair-fall-defense-shampoo");
@@ -469,7 +469,7 @@ test.describe("shop", () => {
     bag = page.getByRole("dialog", { name: "Your Bag" });
     await expect(bag.getByTestId("cart-subtotal")).toHaveText("₱3,897.00");
 
-    await expect(bag.getByRole("link", { name: "Go to test checkout" })).toHaveAttribute("href", "/checkout");
+    await expect(bag.getByRole("link", { name: "Go to checkout" })).toHaveAttribute("href", "/checkout");
     await expect(bag.getByRole("button", { name: /place order|pay|submit/i })).toHaveCount(0);
     await expect(bag.locator("form")).toHaveCount(0);
 
