@@ -2,12 +2,21 @@ import { describe, expect, it } from "vitest";
 import {
   PREVIEW_COOKIE,
   PREVIEW_MAX_AGE_SECONDS,
+  cookieValue,
   gateDecision,
-  isPreviewToken,
   issuePreviewToken,
-  requestVisitor,
+  previewSessionId,
+  sameOrigin,
+  signedVisitor,
   storefrontOpen,
 } from "@/lib/server/storefront";
+import {
+  SIGN_IN_FAILURE_LIMIT,
+  endPreviewSession,
+  startPreviewSession,
+  visitorForCookie,
+  type PreviewStore,
+} from "@/lib/server/preview-session";
 
 const KEY = "preview-key-0123456789-abcdefghijkl";
 const ENV = { STORE_PREVIEW_SECRET: KEY };
@@ -44,15 +53,17 @@ describe("storefront launch gate", () => {
 
   it("signs a preview in with the right key only, until it expires or the key changes", () => {
     const token = issuePreviewToken(KEY, ENV, NOW)!;
-    expect(isPreviewToken(token, ENV, NOW)).toBe(true);
+    const valid = (value: string | undefined, env: Record<string, string> = ENV, now = NOW) => previewSessionId(value, env, now) !== null;
+    expect(valid(token)).toBe(true);
+    expect(issuePreviewToken(KEY, ENV, NOW)).not.toBe(token);
     expect(token).not.toContain(KEY);
-    expect(isPreviewToken(token, ENV, NOW + PREVIEW_MAX_AGE_SECONDS * 1000)).toBe(false);
-    expect(isPreviewToken(token, { STORE_PREVIEW_SECRET: `${KEY}-rotated` }, NOW)).toBe(false);
+    expect(valid(token, ENV, NOW + PREVIEW_MAX_AGE_SECONDS * 1000)).toBe(false);
+    expect(valid(token, { STORE_PREVIEW_SECRET: `${KEY}-rotated` })).toBe(false);
 
     for (const wrong of ["", "x", KEY.slice(1), undefined, null, 1]) expect(issuePreviewToken(wrong, ENV, NOW)).toBeNull();
-    const [expires, signature] = token.split(".");
-    for (const forged of [`${Number(expires) + 9999}.${signature}`, `${expires}.${"A".repeat(43)}`, "1", "true", undefined]) {
-      expect(isPreviewToken(forged, ENV, NOW), forged).toBe(false);
+    const [expires, id, signature] = token.split(".");
+    for (const forged of [`${Number(expires) + 9999}.${id}.${signature}`, `${expires}.${"A".repeat(22)}.${signature}`, `${expires}.${id}.${"A".repeat(43)}`, `${expires}.${signature}`, "1", "true", undefined]) {
+      expect(valid(forged), forged).toBe(false);
     }
   });
 
@@ -64,9 +75,59 @@ describe("storefront launch gate", () => {
 
   it("reads the sign-in from the cookie only, never from the query string or other headers", () => {
     const token = issuePreviewToken(KEY, ENV)!;
-    const visitor = (url: string, headers: Record<string, string> = {}) => requestVisitor(new Request(url, { headers }), ENV);
+    const visitor = (url: string, headers: Record<string, string> = {}) => signedVisitor(cookieValue(new Request(url, { headers })), ENV);
     expect(visitor("https://a.test/", { cookie: `x=1; ${PREVIEW_COOKIE}=${token}` }).preview).toBe(true);
     expect(visitor(`https://a.test/?${PREVIEW_COOKIE}=${token}&preview=1`).preview).toBe(false);
     expect(visitor("https://a.test/", { cookie: `${PREVIEW_COOKIE}=1`, "x-preview": token }).preview).toBe(false);
+  });
+});
+
+describe("owner preview sessions", () => {
+  const memory = () => {
+    const entries = new Map<string, unknown>();
+    const store: PreviewStore = {
+      get: async (key) => entries.get(key) ?? null,
+      set: async (key, value) => void entries.set(key, value),
+      delete: async (key) => void entries.delete(key),
+    };
+    return { entries, store };
+  };
+  const signIn = async (store: PreviewStore) => {
+    const result = await startPreviewSession(KEY, "203.0.113.1", ENV, store);
+    if (result.kind !== "ok") throw new Error(result.kind);
+    return result.token;
+  };
+
+  it("signing out ends that session for every copy of its cookie, and no other session", async () => {
+    const { store } = memory();
+    const [token, other] = [await signIn(store), await signIn(store)];
+    expect(await visitorForCookie(token, ENV, store)).toEqual({ open: false, preview: true });
+    await endPreviewSession(token, ENV, store);
+    expect((await visitorForCookie(token, ENV, store)).preview).toBe(false);
+    expect((await visitorForCookie(other, ENV, store)).preview).toBe(true);
+  });
+
+  it("a signed cookie without a live session, or an unreadable session list, is signed out", async () => {
+    const { store } = memory();
+    expect((await visitorForCookie(issuePreviewToken(KEY, ENV)!, ENV, store)).preview).toBe(false);
+    const token = await signIn(store);
+    const broken: PreviewStore = { ...store, get: async () => Promise.reject(new Error("down")) };
+    expect((await visitorForCookie(token, ENV, broken)).preview).toBe(false);
+  });
+
+  it("refuses even the right key after too many wrong ones, per address", async () => {
+    const { store, entries } = memory();
+    const attempt = (key: string, ip = "203.0.113.9") => startPreviewSession(key, ip, ENV, store);
+    for (let i = 0; i < SIGN_IN_FAILURE_LIMIT; i++) expect((await attempt("wrong")).kind).toBe("wrong_key");
+    expect((await attempt(KEY)).kind).toBe("limited");
+    expect((await attempt(KEY, "203.0.113.10")).kind).toBe("ok");
+    expect(JSON.stringify([...entries])).not.toContain(KEY);
+  });
+
+  it("accepts the form only from the site's own pages", () => {
+    const from = (origin?: string) =>
+      sameOrigin(new Request("https://a.test/api/preview", { method: "POST", headers: { host: "a.test", ...(origin ? { origin } : {}) } }));
+    expect(from("https://a.test")).toBe(true);
+    for (const origin of [undefined, "null", "https://evil.test", "https://a.test.evil.test"]) expect(from(origin), origin).toBe(false);
   });
 });

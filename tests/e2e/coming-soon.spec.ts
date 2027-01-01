@@ -248,6 +248,36 @@ test.describe("owner preview", () => {
     await expect(page.getByTestId("coming-soon-label")).toHaveCount(5);
     await page.goto("/checkout");
     await expect(page).toHaveURL(/\/$/);
+
+    // A copy of the signed-out cookie is refused too.
+    const headers = { cookie: `${cookie.name}=${cookie.value}` };
+    expect(await (await request.get("/shop", { headers })).text()).toContain("coming-soon-label");
+    expect((await request.get("/checkout", { headers, maxRedirects: 0 })).status()).toBe(307);
+    for (const response of [
+      await request.post("/api/checkout/orders", { headers, data: { ...order("TEST"), mode: "preview" } }),
+      await request.post("/api/checkout/quote", { headers, data: { lines: [{ handle: SHAMPOO, quantity: 1 }] } }),
+    ]) {
+      expect(response.status()).toBe(503);
+      expect(await response.json()).toMatchObject({ error: "store_not_open" });
+    }
+  });
+
+  test("sign-in refuses other sites, and every key after repeated wrong ones", async ({ request, baseURL }) => {
+    const attempt = (key: string, origin?: string) =>
+      request.post("/api/preview", {
+        form: { key },
+        headers: { "x-forwarded-for": "203.0.113.50", ...(origin ? { origin } : {}) },
+        maxRedirects: 0,
+      });
+    for (const origin of [undefined, "https://evil.example"]) {
+      const response = await attempt(PREVIEW_KEY, origin);
+      expect(response.status()).toBe(403);
+      expect(response.headers()["set-cookie"]).toBeUndefined();
+    }
+    for (let i = 0; i < 10; i++) expect((await attempt("wrong", baseURL)).headers().location).toBe("/preview?error=1");
+    const limited = await attempt(PREVIEW_KEY, baseURL);
+    expect(limited.headers().location).toBe("/preview?error=limit");
+    expect(limited.headers()["set-cookie"]).toBeUndefined();
   });
 
   for (const width of WIDTHS) {
@@ -263,32 +293,19 @@ test.describe("owner preview", () => {
       await expect(page.getByRole("heading", { name: "Owner preview: closed to the public" })).toBeVisible();
       await expect(page.getByTestId("checkout-total")).toHaveText("₱2,598.00");
       await expect(page.getByTestId("checkout-delivery")).toHaveText("Included");
-      await expect(page.getByTestId("place-order")).toHaveText("Place COD order");
+      await expect(page.getByTestId("place-order")).toHaveText("Place test COD order");
       await expect(page.getByTestId("place-order")).toBeEnabled();
       await expect(page.getByRole("checkbox")).toHaveCount(0);
-      await expect(page.locator("main")).not.toContainText(/sample|test checkout|PayMongo|pay online/i);
+      await expect(page.locator("main")).not.toContainText(/sample|PayMongo|pay online/i);
       await noOverflow(page, `checkout at ${width}`);
       await page.screenshot({ path: `test-results/preview-checkout-${width}.png`, fullPage: true });
     });
   }
 
-  test("refuses a preview order that is not marked TEST, on the page and at the API", async ({ page }) => {
+  test("refuses tampered preview orders and live ones at the API", async ({ page }) => {
     await signIn(page);
-    await page.goto(`/checkout?buy=${SHAMPOO}&qty=2`);
-    const { customer } = order("Maria Santos");
-    await page.getByLabel("Full name").fill(customer.fullName);
-    await page.getByLabel("Email").fill(customer.email);
-    await page.getByLabel("Mobile number").fill(customer.phone.replace("0900", "0917"));
-    await page.getByLabel("House no., street, building").fill(customer.address.line1);
-    await page.getByLabel("Barangay").fill("Example");
-    await page.getByLabel("City / municipality").fill("Example");
-    await page.getByLabel("Province").fill("Example");
-    await page.getByTestId("place-order").click();
-    await expect(page.locator("#checkout-fullName-error")).toContainText("start the full name with TEST");
-    await expect(page).toHaveURL(/\/checkout\?/);
-
-    const tampered = order("TEST — DO NOT FULFILL");
-    for (const data of [{ ...tampered, expectedTotalMinor: 1 }, { ...tampered, paymentMethod: "online" }, { ...tampered, mode: "test" }]) {
+    const tampered = { ...order("TEST — DO NOT FULFILL"), mode: "preview" };
+    for (const data of [{ ...tampered, expectedTotalMinor: 1 }, { ...tampered, paymentMethod: "online" }, { ...tampered, mode: "test" }, { ...tampered, mode: "live" }]) {
       const response = await page.request.post("/api/checkout/orders", { data });
       expect(response.ok()).toBe(false);
     }

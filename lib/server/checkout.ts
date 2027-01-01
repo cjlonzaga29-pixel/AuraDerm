@@ -44,6 +44,14 @@ const IDEMPOTENCY_KEY = /^[A-Za-z0-9-]{16,64}$/;
 const REFERENCE = /^AD-[TL]-[A-Z0-9]{8}$/;
 const REFERENCE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
+/** Put in front of the name on every owner-preview order, whatever was typed. */
+export const PREVIEW_ORDER_MARK = "TEST — DO NOT FULFILL";
+const MAX_NAME_CHARS = 100; // the order sheet's limit
+
+export function markPreviewName(name: string): string {
+  return name.startsWith(PREVIEW_ORDER_MARK) ? name : `${PREVIEW_ORDER_MARK} — ${name}`.slice(0, MAX_NAME_CHARS).trimEnd();
+}
+
 export function newReference(mode: "test" | "live"): string {
   const bytes = randomBytes(8);
   const body = Array.from(bytes, (b) => REFERENCE_ALPHABET[b % REFERENCE_ALPHABET.length]).join("");
@@ -158,11 +166,17 @@ export async function createOrder(
   // The launch gate, checked here as well as in proxy.ts.
   if (context.access === "closed") return { status: 503, body: { ...STORE_CLOSED } };
   const mode = config.mode;
+  // While real ordering is closed to the public, only a signed-in previewer gets
+  // here. What they place is always recorded as a test order: AD-T- reference,
+  // "Test orders" tab, never counted as sold.
+  const previewOrder = mode === "live" && context.access === "preview";
+  const recordMode = previewOrder ? "test" : mode;
 
   const input = (typeof body === "object" && body !== null ? body : {}) as Record<string, unknown>;
   // The page says which kind of order it places, so a test page left open can
-  // never place a real order, or the other way round.
-  if (input.mode !== mode) {
+  // never place a real order, or the other way round. An owner-preview page left
+  // open when the store launches is refused for the same reason.
+  if (input.mode !== (previewOrder ? "preview" : mode)) {
     return fail(409, "checkout_mode_mismatch", "Checkout has changed since this page loaded. No order was placed; please reload the page.");
   }
   if (mode === "test" && input.acknowledgeTestMode !== true) {
@@ -198,13 +212,6 @@ export async function createOrder(
     return fail(400, "invalid_customer", "Please check the highlighted fields.", { fieldErrors: customer.errors satisfies FieldErrors });
   }
 
-  // Before launch only a previewer gets here. What they place is a real record
-  // in the real order list, so it must be unmistakably marked.
-  if (mode === "live" && context.access === "preview" && !/^TEST\b/.test(customer.customer.fullName)) {
-    const message = "Preview orders must be marked: start the full name with TEST.";
-    return fail(400, "invalid_customer", message, { fieldErrors: { fullName: message } satisfies FieldErrors });
-  }
-
   if (!servesProvince(config.delivery, customer.customer.address.province)) {
     return fail(400, "invalid_customer", "We don’t deliver to this province yet.", {
       fieldErrors: { province: "We don’t deliver to this province yet." } satisfies FieldErrors,
@@ -226,7 +233,7 @@ export async function createOrder(
   const token = accessTokenFor(config, idempotencyKey);
   const requestHash = sha256(
     JSON.stringify({
-      mode,
+      mode: recordMode,
       lines: pricedOrder.lines.map((l) => [l.handle, l.quantity]).sort(),
       customer: customer.customer,
       paymentMethod,
@@ -234,17 +241,19 @@ export async function createOrder(
   );
 
   const newOrder: NewOrder = {
-    reference: newReference(mode),
+    reference: newReference(recordMode),
     idempotencyKey,
     requestHash,
     accessTokenHash: sha256(token),
-    mode,
+    mode: recordMode,
     currency: "PHP",
     subtotalMinor: pricedOrder.subtotalMinor,
     shippingMinor,
     totalMinor,
     usesSamplePrices: pricedOrder.usesSamplePrices,
-    customer: customer.customer,
+    customer: previewOrder
+      ? { ...customer.customer, fullName: markPreviewName(customer.customer.fullName) }
+      : customer.customer,
     paymentMethod,
     // cod_pending is the database's name for an unpaid COD order.
     paymentStatus: paymentMethod === "cod" ? "cod_pending" : "awaiting_payment",
@@ -281,7 +290,7 @@ export async function createOrder(
   }
 
   const order = created.order;
-  if (created.kind === "created") log?.(`checkout: recorded ${order.reference} (${paymentMethod}, ${mode})`);
+  if (created.kind === "created") log?.(`checkout: recorded ${order.reference} (${paymentMethod}, ${previewOrder ? "owner preview, " : ""}${recordMode})`);
 
   if (order.paymentMethod === "cod") {
     return {
